@@ -53,8 +53,8 @@ RELAY_POST_RE = re.compile(
 BROADCAST = {"all", "everyone", "here", "channel"}
 MASTER_ALIASES = {"coordinator", "master"}
 ROLE_EMOJI = {"master": "🧭", "critic": "🧐", "script": "⚙️"}
-FIXED_EMOJI = {"human": "👤", "hivey": "⚙️"}
-PALETTE = ["🦊", "🐙", "🦉", "🐝", "🦄", "🐬", "🦖", "🐢", "🦜", "🐳", "🦋", "🐧"]
+FIXED_EMOJI = {"human": "👤", "hivey": "🐝"}
+PALETTE = ["🦊", "🐙", "🦉", "🦦", "🦄", "🐬", "🦖", "🐢", "🦜", "🐳", "🦋", "🐧"]
 KEEP_GUARDS = 500  # echo-guard ids/timestamps remembered
 SLACK_OPEN_HOURS = 3  # how long after the human's last Slack message replies still go to Slack
 POLL_FALLBACK = 60  # seconds between history polls while the socket hub is down
@@ -149,6 +149,8 @@ def emoji(label, roles):
     if label in FIXED_EMOJI:
         return FIXED_EMOJI[label]
     key = label.split("/")[-1]
+    if key in FIXED_EMOJI:  # "hivey/hivey" is hivey too
+        return FIXED_EMOJI[key]
     if roles.get(key) in ROLE_EMOJI:
         return ROLE_EMOJI[roles[key]]
     return PALETTE[sum(map(ord, key)) % len(PALETTE)]
