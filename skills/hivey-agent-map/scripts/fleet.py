@@ -696,6 +696,58 @@ def outside_desks(known: set) -> list[dict]:
     return out
 
 
+SUPERAPP_DESKS = HOME / ".hivey/superapp/desks.json"
+
+
+def pid_alive(pid) -> bool:
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def superapp_desks(known: set) -> list[dict]:
+    """The chats of superapp, hivey's desktop app (Claude Code and ChatGPT chats), from the list it publishes
+    in ~/.hivey/superapp/desks.json. Each shows as an agent in a "superapp" space and, once you wrote to it,
+    as a task; opening one inside superapp shows that chat. A chat is only working while superapp runs."""
+    try:
+        data = json.loads(SUPERAPP_DESKS.read_text())
+        rows = data["desks"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    running = pid_alive(data.get("pid"))
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict) or not r.get("id") or r.get("kind") not in ("claude", "chatgpt"):
+            continue
+        claude = r["kind"] == "claude"
+        session = r.get("session") if claude else None
+        if session and session in known:
+            continue
+        status = "working" if r.get("busy") and running else "done" if r.get("done") else "idle"
+        said, answer = str(r.get("you_said") or ""), str(r.get("answer") or "")
+        folder = os.path.expanduser(str(r.get("cwd") or "")) if claude else ""
+        out.append({
+            "id": str(r["id"]), "pane": "", "pid": None, "tty": "", "hv_session": "", "sock": None,
+            "outside": True, "superapp": {"kind": r["kind"], "chat": str(r.get("chat") or "")},
+            "workspace": "superapp", "space": "superapp", "space_label": "✨ superapp",
+            "emoji": "✳️" if claude else "💬", "about": "",
+            "name": str(r.get("title") or "chat")[:80], "role": "session",
+            "cli": "Claude Code" if claude else "ChatGPT", "cli_id": "claude" if claude else "chatgpt",
+            "status": status, "cwd": short(folder) if folder else "ChatGPT app", "folder": folder,
+            "session": session, "model_hint": str(r.get("model") or ""),
+            "team": [], "team_working": 0, "focused": False, "queued": False, "hibernated": False,
+            # stands in for the session log (ChatGPT has none; a Claude chat's own log wins when found)
+            "_sa_log": {"last_prompt": said, "you_prompts": [said] if said else [], "replies": [answer] if answer else [],
+                        "you_at": r.get("you_at"), "you_said": said[:300], "you_first_at": r.get("you_first_at"),
+                        "last_activity": r.get("last_activity"), "started": r.get("you_first_at"),
+                        "model": str(r.get("model") or ""), "log": answer[:1500]},
+            "screen": answer[-2200:],
+        })
+    return out
+
+
 # ---------------------------------------------------------------- the task log
 
 def task_log(limit_bytes: int = 600_000) -> list[dict]:
@@ -788,8 +840,9 @@ def collect(hv: str, sessions: list[dict] | None = None) -> list[dict]:
     people = [d for hs in (sessions or hv_sessions(hv))
               for d in (desks(hv, hs) if hs["running"] else asleep_desks(hs))]
     people += outside_desks({d.get("session") for d in people})
+    people += superapp_desks({d.get("session") for d in people})
     with cf.ThreadPoolExecutor(max_workers=8) as pool:
-        screens = list(pool.map(lambda d: "" if d.get("asleep") or d.get("outside") else screen(hv, d["pane"], d.get("sock")), people))
+        screens = list(pool.map(lambda d: d.get("screen", "") if d.get("asleep") or d.get("outside") else screen(hv, d["pane"], d.get("sock")), people))
     vaults = obsidian_vaults()
     jobs = job_files()
     tasks = task_log()
@@ -799,6 +852,9 @@ def collect(hv: str, sessions: list[dict] | None = None) -> list[dict]:
         d["wiki"] = wiki_info(d.get("folder"), vaults, d.get("space", ""))
         d["claude_md"] = claude_md_info(d.get("folder")) if d.get("cli_id") == "claude" else None
         log = session_log(transcript_of(d["session"], d["cli_id"]))
+        if d.get("superapp"):  # what superapp knows fills what the log lacks (all of it for ChatGPT)
+            sa = d.pop("_sa_log")
+            log = {**sa, **{k: v for k, v in log.items() if v}} if log else sa
         d["_log"] = log
         d["log_uuid"] = log.get("uuid", "")
         d["model"] = log.get("model") or d["model_hint"]

@@ -512,6 +512,15 @@ td.j{max-width:420px}
   .wall.left,.wall.right{transform:none;direction:ltr;max-height:none;justify-content:center}
   .center{order:-1;min-height:0;transform:none}.stage.empty{height:auto;padding:16px}
 }
+/* ?embed=1 (inside superapp, which has its own menu): no header, the views take its height too */
+.embed header{display:none}
+.embed #fleet{height:100vh}
+.embed #jobs iframe{height:100vh}
+.embed #dash{height:100vh}
+.embed .scene{min-height:calc(100vh - 96px)}
+.embed .rig{min-height:calc(100vh - 98px)}
+.embed .wall{max-height:calc(100vh - 166px)}
+.embed #room.chatting .scene{min-height:calc(100vh - 56px)}
 </style>
 </head>
 <body>

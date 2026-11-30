@@ -29,6 +29,9 @@ const VIEWS = ['room', 'board', 'list', 'jobs', 'dash', 'evolve', 'tasks'];
 if (!VIEWS.includes(ui.view)) ui.view = 'room';
 ui.roomTab ||= 'running';
 let health = null, healthAt = 0;  // failing scheduled jobs (pollHealth)
+// ?embed=1: shown inside another app (superapp) that has its own menu: no header, the views get the height
+const EMBED = new URLSearchParams(location.search).get('embed') === '1' && window.parent !== window;
+if (EMBED) document.documentElement.classList.add('embed');
 { const v = new URLSearchParams(location.search).get('view'); if (VIEWS.includes(v)) ui.view = v; if (v) history.replaceState(null, '', location.pathname); }  // ?view=jobs from the menu or a jobs page
 ui.filter = null;  // a status filter lasts until reload: a reload always shows every agent
 if (ui.toon === undefined) ui.toon = false;
@@ -154,7 +157,17 @@ async function openSession(name, running) {
     if (j.ok && !running) setTimeout(() => fetch('/hv-fleet-refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"quick":true}' }).then(() => setTimeout(poll, 2500)), 4000);
   } catch (e) { toast('The fleet server is not answering: run `hivey agent-map fleet` again'); }
 }
+// Inside the superapp, an awake agent opens in the app's rich chat: no terminal, no floating console.
+function openInApp(a) {
+  // a superapp chat (Claude Code or ChatGPT, from ~/.hivey/superapp/desks.json) opens as that chat
+  if (EMBED && a.superapp) { window.parent.postMessage({ hivey: 'open-chat', kind: a.superapp.kind, chat: a.superapp.chat }, '*'); return true; }
+  if (!EMBED || !a.pane || a.asleep || a.outside) return false;
+  window.parent.postMessage({ hivey: 'open-agent', pane: a.pane, name: a.name }, '*');
+  return true;
+}
 async function act(a, action) {
+  if (action === 'focus' && openInApp(a)) return;
+  if (a.superapp) { toast(`${a.name} is a superapp chat: open it in superapp`); return; }  // no hivey pane to act on
   if (action === 'focus' || action === 'compact') {
     warpPing();
     toast(action === 'focus' ? `Opening ${a.name} in hivey…` : `Compacting ${a.name}…`);
@@ -179,7 +192,7 @@ function actionButtons(a) {
   const busy = a.status === 'working' || a.status === 'blocked' || a.asleep;
   return `<div class="actions">
     <button class="primary" data-act="focus" title="Open its terminal in hivey">↗ Open</button>
-    ${a.cli_id === 'claude' ? `<button data-act="compact" ${busy ? 'disabled title="Only when it is not working"' : 'title="Type /compact into it and press Enter"'}>🗜 Compact</button>
+    ${a.cli_id === 'claude' && !a.superapp ? `<button data-act="compact" ${busy ? 'disabled title="Only when it is not working"' : 'title="Type /compact into it and press Enter"'}>🗜 Compact</button>
     <button data-act="clear" ${busy ? 'disabled title="Only when it is not working"' : 'title="Type /clear into it and press Enter (click twice)"'}>🧹 Clear</button>` : ''}
     ${a.claude_md?.over && !a.asleep ? `<button data-act="clean-claude-md" data-confirm="Click again: Opus rewrites it, then the agent restarts" title="Opus rewrites its CLAUDE.md to about 30k chars (rules, paths, checks and status kept; original backed up), then the agent exits and resumes its conversation in its terminal (click twice)">🧽 Clean CLAUDE.md</button>` : ''}
     <button data-act="info" title="Everything about it">ⓘ Details</button></div>`;
@@ -503,6 +516,8 @@ async function decide(a, yes, btn) {
   else { btn.disabled = false; btn.textContent = yes ? '✅ Approve' : '✋ Deny'; }
 }
 function openChat(a) {
+  if (openInApp(a)) return;
+  if (a.superapp) { toast(`${a.name} is a superapp chat: open it in superapp`); return; }  // it has no terminal to show
   roomChat = a.id;
   renderChat();
   setTimeout(() => $('#chatin')?.focus(), 50);
@@ -721,7 +736,12 @@ function renderRoom() {
   scene.onpointerup = scene.onpointercancel = () => { drag = null; scene.classList.remove('dragging'); };
   scene.onmouseleave = () => { if (!drag) { roomTilt.x = roomTilt.y = 0; view(); } };
   scene.onwheel = e => {  // the wheel on the floor or the ceiling moves you closer or back (walls still scroll)
-    if (e.target.closest('.wall, .stage:not(.empty)')) return;
+    const wall = e.target.closest('.wall');
+    if (wall) {  // scroll the wall here: WebKit (Safari, the superapp window) won't scroll a 3D-tilted box itself
+      if (wall.scrollHeight > wall.clientHeight) { e.preventDefault(); wall.scrollTop += e.deltaY; }
+      return;
+    }
+    if (e.target.closest('.stage:not(.empty)')) return;
     e.preventDefault();
     roomView.zoom = Math.max(-420, Math.min(260, roomView.zoom - e.deltaY * 0.6));
     view();

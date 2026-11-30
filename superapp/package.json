@@ -1,0 +1,38 @@
+{
+  "name": "superapp",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/copy-fonts.mjs && vite",
+    "build": "node scripts/copy-fonts.mjs && tsc --noEmit && vite build",
+    "test": "vitest run",
+    "tauri": "tauri",
+    "fonts": "node scripts/copy-fonts.mjs"
+  },
+  "dependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
+    "@tauri-apps/api": "^2",
+    "dompurify": "^3",
+    "katex": "^0.16",
+    "mermaid": "^11",
+    "react": "^19",
+    "react-dom": "^19",
+    "react-markdown": "^10",
+    "rehype-katex": "^7",
+    "remark-gfm": "^4",
+    "remark-math": "^6",
+    "vega": "^6",
+    "vega-embed": "^7",
+    "vega-lite": "^6"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^5",
+    "typescript": "^5",
+    "vite": "^7",
+    "vitest": "^3"
+  }
+}

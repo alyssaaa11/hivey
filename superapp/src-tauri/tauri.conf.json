@@ -1,0 +1,59 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "superapp",
+  "version": "0.1.0",
+  "identifier": "dev.hivey.superapp",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "superapp",
+        "width": 1320,
+        "height": 880,
+        "minWidth": 800,
+        "minHeight": 500
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost https: data: blob:; media-src 'self' asset: http://asset.localhost https: blob:; frame-src asset: http://asset.localhost http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost asset: http://asset.localhost https:",
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$HOME/**",
+          "/tmp/**",
+          "/private/tmp/**",
+          "/private/var/folders/**",
+          "/Volumes/**",
+          "$RESOURCE/**"
+        ]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.png"
+    ],
+    "resources": {
+      "../demo/architecture.html": "demo/architecture.html",
+      "../demo/board.excalidraw": "demo/board.excalidraw",
+      "../../assets/hivey-h1.mp4": "demo/hivey-h1.mp4",
+      "../../assets/hivey-video-poster.jpg": "demo/poster.jpg",
+      "../../assets/hivey-demo.gif": "demo/hivey-demo.gif",
+      "../../assets/sounds/done.mp3": "demo/done.mp3"
+    }
+  }
+}

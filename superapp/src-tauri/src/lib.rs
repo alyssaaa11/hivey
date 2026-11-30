@@ -1,0 +1,571 @@
+//! superapp backend: a small, fixed set of commands that run `claude`, `hivey` and the ChatGPT
+//! driver for the web UI. The UI never gets a shell: every command builds its own argv and
+//! validates what it passes through.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{Mutex, OnceLock},
+    time::Duration,
+};
+
+use serde::Serialize;
+use serde_json::Value;
+use tauri::{AppHandle, Emitter, State};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::Command,
+};
+
+mod transcript;
+
+/// System prompt appended to every Claude chat so answers use what this UI can draw.
+const RICH_PROMPT: &str = "You are answering inside superapp, a desktop UI that renders rich output. \
+Structure answers so they scan well: open with a one-line bolded takeaway, then use ## section headings and \
+### subheadings, short paragraphs, bullet lists, **bold** key terms, and GitHub callouts \
+(> [!TIP], > [!NOTE], > [!IMPORTANT], > [!WARNING], > [!CAUTION]) for advice, caveats and risks. \
+Use GitHub-flavored Markdown tables for comparisons and numbers. \
+Prefer visuals whenever they make things clearer. Diagrams, best first: \
+(1) for architecture, workflows, sequences, data flows, timelines or ERDs worth keeping, use the archify skill \
+when it is available and then write the absolute path of the .html file it produced on its own line: the UI embeds it live; \
+(2) for quick diagrams, ```mermaid fenced blocks (flowchart, sequence, timeline, mindmap, quadrantChart, gantt, pie); \
+(3) for whiteboard sketches, an ```excalidraw fenced block holding a JSON array of skeleton elements \
+(rectangle/ellipse/diamond with id, x, y, width, height, backgroundColor and label {text}; \
+arrow with x, y, start {id}, end {id} and optional label {text}), or the path of a .excalidraw file. \
+For a custom visual (Venn diagram, concept map, layered stack, cycle, comparison, annotated illustration), \
+draw it yourself as a ```svg fenced block, the way ChatGPT does: one <svg> with a viewBox (about 900 wide) and \
+width=\"100%\", a <title>, no scripts or external links; dark background #101318 or transparent; shapes with \
+translucent fills (fill-opacity 0.12 to 0.25) and 2 to 3 px strokes in #6aa9ff, #43c47a, #b48cff, #f5b83d, #ff6b6b; \
+large bold labels (font-size 40 to 64 for names, 22 to 28 for captions) in #f3f5f9, font-family -apple-system, \
+Inter, sans-serif, text-anchor middle; generous spacing and no clutter. \
+Charts: ```vega-lite fenced JSON specs with inline data (data.values), no remote data. \
+Math: LaTeX with $...$ or $$...$$. Images, videos (mp4, webm, mov), audio (mp3, wav, m4a), PDFs and local HTML pages: \
+write their absolute local path or https URL on its own line: the UI embeds a viewer or player. \
+When you create a media, image or HTML file, always mention its absolute path.";
+
+/// Reads the HTML of ChatGPT's last answer over the app's debug port (read-only).
+const CG_HTML_JS: &str = include_str!("../../scripts/cg-html.mjs");
+
+/// PATH from the user's login shell: a Finder-launched app only gets /usr/bin:/bin.
+fn shell_path() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let out = std::process::Command::new("/bin/zsh")
+            .args(["-ilc", "printf '%s' \"$PATH\""])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output();
+        let mut path = match out {
+            Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
+            _ => String::new(),
+        };
+        // The interactive shell may print noise before PATH; keep the last line.
+        if let Some(last) = path.lines().last() {
+            path = last.to_string();
+        }
+        let home = home_dir();
+        let extra = [
+            format!("{}/.local/bin", home.display()),
+            format!("{}/.bun/bin", home.display()),
+            "/opt/homebrew/bin".to_string(),
+            "/usr/local/bin".to_string(),
+            "/usr/bin".to_string(),
+            "/bin".to_string(),
+        ];
+        for e in extra {
+            if !path.split(':').any(|p| p == e) {
+                if !path.is_empty() {
+                    path.push(':');
+                }
+                path.push_str(&e);
+            }
+        }
+        path
+    })
+}
+
+fn home_dir() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
+}
+
+fn cmd(program: &str) -> Command {
+    let mut c = Command::new(program);
+    c.env("PATH", shell_path())
+        // If the app was started from inside a Claude Code pane, don't make claude think it is nested.
+        .env_remove("CLAUDECODE")
+        .kill_on_drop(true);
+    c
+}
+
+#[derive(Serialize)]
+struct Output {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+async fn run_cmd(mut c: Command, timeout: Duration) -> Result<Output, String> {
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let child = c.spawn().map_err(|e| format!("could not start: {e}"))?;
+    match tokio::time::timeout(timeout, child.wait_with_output()).await {
+        Ok(Ok(o)) => Ok(Output {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+        }),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err(format!("timed out after {}s", timeout.as_secs())),
+    }
+}
+
+/// Running Claude turns by chat id, so the UI can stop one.
+#[derive(Default)]
+struct Running(Mutex<HashMap<String, u32>>);
+
+#[derive(Clone, Serialize)]
+struct ClaudeLine {
+    chat_id: String,
+    line: String,
+}
+
+#[derive(Clone, Serialize)]
+struct ClaudeExit {
+    chat_id: String,
+    code: i32,
+    stderr: String,
+}
+
+fn valid_model(m: &str) -> bool {
+    !m.is_empty()
+        && m.len() <= 80
+        && m.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:[]/".contains(c))
+}
+
+fn valid_session(s: &str) -> bool {
+    s.len() <= 64 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
+#[tauri::command]
+fn home() -> String {
+    home_dir().display().to_string()
+}
+
+/// Starts one Claude Code turn (`claude -p`, stream-json) and streams its lines as
+/// `claude-line` events, then a `claude-exit` event.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // mirrors the UI's chat settings one to one
+async fn claude_send(
+    app: AppHandle,
+    running: State<'_, Running>,
+    chat_id: String,
+    prompt: String,
+    session_id: Option<String>,
+    cwd: Option<String>,
+    model: Option<String>,
+    permission_mode: Option<String>,
+    rich: bool,
+) -> Result<(), String> {
+    let mut c = cmd("claude");
+    c.args([
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+    ]);
+    if let Some(s) = session_id.filter(|s| !s.is_empty()) {
+        if !valid_session(&s) {
+            return Err("bad session id".into());
+        }
+        c.args(["--resume", &s]);
+    }
+    if let Some(m) = model.filter(|m| !m.is_empty()) {
+        if !valid_model(&m) {
+            return Err("bad model name".into());
+        }
+        c.args(["--model", &m]);
+    }
+    if let Some(p) = permission_mode.filter(|p| !p.is_empty()) {
+        if !["default", "acceptEdits", "plan", "bypassPermissions"].contains(&p.as_str()) {
+            return Err("bad permission mode".into());
+        }
+        c.args(["--permission-mode", &p]);
+    }
+    if rich {
+        c.args(["--append-system-prompt", RICH_PROMPT]);
+    }
+    let dir = match cwd.filter(|d| !d.trim().is_empty()) {
+        Some(d) => PathBuf::from(expand_tilde(&d)),
+        None => home_dir(),
+    };
+    if !dir.is_dir() {
+        return Err(format!("folder not found: {}", dir.display()));
+    }
+    c.current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = c.spawn().map_err(|e| format!("could not start claude: {e}"))?;
+    if let Some(pid) = child.id() {
+        if let Ok(mut r) = running.0.lock() {
+            r.insert(chat_id.clone(), pid);
+        }
+    }
+    // The prompt goes in on stdin so nothing in it is parsed as a flag.
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(prompt.as_bytes()).await.map_err(|e| e.to_string())?;
+        drop(stdin);
+    }
+    let stdout = child.stdout.take().ok_or("no stdout")?;
+    let mut stderr = child.stderr.take().ok_or("no stderr")?;
+
+    let app2 = app.clone();
+    let id2 = chat_id.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut lines = BufReader::new(stdout).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            if let Err(e) = app2.emit("claude-line", ClaudeLine { chat_id: id2.clone(), line }) {
+                tracing::warn!("emit failed: {e}");
+            }
+        }
+        let mut err = String::new();
+        let _ = stderr.read_to_string(&mut err).await;
+        let code = match child.wait().await {
+            Ok(s) => s.code().unwrap_or(-1),
+            Err(_) => -1,
+        };
+        let tail: String = err.chars().rev().take(4000).collect::<Vec<_>>().into_iter().rev().collect();
+        let _ = app2.emit("claude-exit", ClaudeExit { chat_id: id2, code, stderr: tail });
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn claude_stop(running: State<'_, Running>, chat_id: String) -> Result<(), String> {
+    let pid = running.0.lock().map_err(|e| e.to_string())?.remove(&chat_id);
+    if let Some(pid) = pid {
+        // SIGINT lets claude save the session before exiting.
+        let _ = std::process::Command::new("kill").args(["-INT", &pid.to_string()]).status();
+    }
+    Ok(())
+}
+
+fn expand_tilde(p: &str) -> String {
+    if p == "~" {
+        return home_dir().display().to_string();
+    }
+    if let Some(rest) = p.strip_prefix("~/") {
+        return home_dir().join(rest).display().to_string();
+    }
+    p.to_string()
+}
+
+/// `hivey swarm list --json`.
+#[tauri::command]
+async fn hivey_agents() -> Result<Value, String> {
+    let mut c = cmd("hivey");
+    c.args(["swarm", "list", "--json"]);
+    let o = run_cmd(c, Duration::from_secs(20)).await?;
+    if o.code != 0 {
+        return Err(format!("hivey swarm list failed: {}", o.stderr.trim()));
+    }
+    serde_json::from_str(&o.stdout).map_err(|e| format!("bad JSON from hivey: {e}"))
+}
+
+fn valid_slug(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Sends a message to an agent through the hivey bus (`hivey msg send <swarm>/<agent>`).
+#[tauri::command]
+async fn hivey_send(swarm: String, agent: String, text: String, urgent: bool) -> Result<String, String> {
+    if !valid_slug(&swarm) || !valid_slug(&agent) {
+        return Err("bad agent name".into());
+    }
+    if text.trim().is_empty() {
+        return Err("empty message".into());
+    }
+    let mut c = cmd("hivey");
+    c.args(["msg", "send", &format!("{swarm}/{agent}")]);
+    if urgent {
+        c.arg("--urgent");
+    }
+    c.arg("--").arg(&text);
+    let o = run_cmd(c, Duration::from_secs(20)).await?;
+    if o.code != 0 {
+        return Err(format!("{}{}", o.stderr.trim(), o.stdout.trim()));
+    }
+    Ok(o.stdout.trim().to_string())
+}
+
+/// New lines of an agent's Claude Code session log (its newest `*.jsonl`).
+#[tauri::command]
+fn agent_transcript(root: String, session: Option<String>, file: Option<String>, offset: u64) -> Result<transcript::Chunk, String> {
+    let dir = home_dir().join(".claude").join("projects").join(transcript::project_dir_name(&root));
+    // A session id is a uuid; anything else falls back to the folder's newest log.
+    let session = session.filter(|s| !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
+    transcript::read_new(&dir, session.as_deref(), file.as_deref(), offset, 600)
+}
+
+/// Every pane hivey runs (`hivey pane list`): one per agent chat, including side chats that
+/// aren't registered swarm agents, each with its Claude session id when known.
+#[tauri::command]
+async fn hivey_panes() -> Result<Value, String> {
+    let mut c = cmd("hivey");
+    c.args(["pane", "list"]);
+    let o = run_cmd(c, Duration::from_secs(20)).await?;
+    if o.code != 0 {
+        return Err(format!("hivey pane list failed: {}", o.stderr.trim()));
+    }
+    let v: Value = serde_json::from_str(&o.stdout).map_err(|e| format!("bad JSON from hivey: {e}"))?;
+    Ok(v.pointer("/result/panes").cloned().unwrap_or(Value::Array(vec![])))
+}
+
+/// Types a message into a pane and presses Enter (`hivey pane run`), for side chats that the
+/// hivey bus can't address. Claude Code queues it if the chat is busy.
+#[tauri::command]
+async fn pane_send(pane_id: String, text: String) -> Result<(), String> {
+    if pane_id.is_empty() || pane_id.len() > 32 || !pane_id.chars().all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '_' || c == '-') {
+        return Err("bad pane id".into());
+    }
+    if text.trim().is_empty() {
+        return Err("empty message".into());
+    }
+    let mut c = cmd("hivey");
+    c.args(["pane", "run", &pane_id, &text]);
+    let o = run_cmd(c, Duration::from_secs(20)).await?;
+    if o.code != 0 {
+        return Err(format!("hivey pane run failed: {}", o.stderr.trim()));
+    }
+    Ok(())
+}
+
+fn chatgpt_script() -> PathBuf {
+    home_dir().join(".claude/skills/chatgpt/scripts/chatgpt.mjs")
+}
+
+#[derive(Serialize)]
+struct ChatGptReply {
+    code: i32,
+    text: String,
+    html: Option<String>,
+    stderr: String,
+}
+
+/// Sends a prompt through the chatgpt skill's driver (which holds the shared app lock), then
+/// reads the answer's HTML so tables, code and images survive.
+#[tauri::command]
+async fn chatgpt_send(chat_id: String, text: String, new_chat: bool, model: Option<String>, effort: Option<String>) -> Result<ChatGptReply, String> {
+    let script = chatgpt_script();
+    if !script.exists() {
+        return Err(format!("ChatGPT driver not found at {}", script.display()));
+    }
+    if !valid_chat_id(&chat_id) {
+        return Err("invalid chat id".into());
+    }
+    if text.trim().is_empty() {
+        return Err("empty prompt".into());
+    }
+    // A file avoids argv length limits and flag parsing of the prompt; one per chat so
+    // chats waiting in line for the app don't overwrite each other's prompts.
+    let tmp = std::env::temp_dir().join(format!("superapp-chatgpt-{chat_id}.md"));
+    std::fs::write(&tmp, &text).map_err(|e| e.to_string())?;
+    let mut c = cg_cmd(&chat_id);
+    c.arg(&script).arg(if new_chat { "ask" } else { "send" });
+    if new_chat {
+        c.args(["--mode", "chat"]);
+        if let Some(m) = model.filter(|m| !m.is_empty()) {
+            c.args(["--model", &m]);
+        }
+        if let Some(e) = effort.filter(|e| !e.is_empty()) {
+            c.args(["--effort", &e]);
+        }
+    }
+    c.arg("--file").arg(&tmp);
+    let mut o = run_cmd(c, Duration::from_secs(5400)).await?;
+    // Exit 3: still running (long answers); keep waiting.
+    let mut waits = 0;
+    while o.code == 3 && waits < 4 {
+        let mut w = cg_cmd(&chat_id);
+        w.arg(&script).arg("wait");
+        o = run_cmd(w, Duration::from_secs(1000)).await?;
+        waits += 1;
+    }
+    let _ = std::fs::remove_file(&tmp);
+    // Still holding this chat's lock, so the app shows this chat's answer.
+    let html = chatgpt_html().await.ok().flatten();
+    Ok(ChatGptReply { code: o.code, text: o.stdout.trim().to_string(), html, stderr: o.stderr.trim().to_string() })
+}
+
+fn valid_chat_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+}
+
+/// The chatgpt driver keyed to one superapp chat: the skill's app lock remembers each owner's
+/// conversation and reopens it before sending, and owners queue for the single ChatGPT app.
+fn cg_cmd(chat_id: &str) -> Command {
+    let mut c = cmd("node");
+    c.env("CHATGPT_LOCK_OWNER", format!("superapp-{chat_id}"))
+        // The lock stays valid while superapp runs, not just while one node command runs.
+        .env("CHATGPT_LOCK_PID", std::process::id().to_string());
+    c
+}
+
+async fn chatgpt_html() -> Result<Option<String>, String> {
+    let mut c = cmd("node");
+    c.args(["--input-type=module", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = c.spawn().map_err(|e| e.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(CG_HTML_JS.as_bytes()).await.map_err(|e| e.to_string())?;
+    }
+    let o = tokio::time::timeout(Duration::from_secs(30), child.wait_with_output())
+        .await
+        .map_err(|_| "timeout".to_string())?
+        .map_err(|e| e.to_string())?;
+    let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    Ok(if o.status.success() && !s.is_empty() { Some(s) } else { None })
+}
+
+/// Copies this chat's latest answer again (after a reader fix, or when the first copy came out wrong).
+/// The driver's `read` reopens this chat's conversation under the app lock; the caller releases.
+#[tauri::command]
+async fn chatgpt_reread(chat_id: String) -> Result<ChatGptReply, String> {
+    if !valid_chat_id(&chat_id) {
+        return Err("invalid chat id".into());
+    }
+    let mut c = cg_cmd(&chat_id);
+    c.arg(chatgpt_script()).arg("read");
+    let o = run_cmd(c, Duration::from_secs(600)).await?;
+    let html = if o.code == 0 { chatgpt_html().await.ok().flatten() } else { None };
+    Ok(ChatGptReply { code: o.code, text: o.stdout.trim().to_string(), html, stderr: o.stderr.trim().to_string() })
+}
+
+/// Gives the ChatGPT app back to other jobs (the driver's `release`).
+#[tauri::command]
+async fn chatgpt_release(chat_id: String) -> Result<(), String> {
+    if !valid_chat_id(&chat_id) {
+        return Err("invalid chat id".into());
+    }
+    let mut c = cg_cmd(&chat_id);
+    c.arg(chatgpt_script()).arg("release");
+    run_cmd(c, Duration::from_secs(30)).await.map(|_| ())
+}
+
+#[tauri::command]
+async fn chatgpt_status() -> Result<Output, String> {
+    let mut c = cmd("node");
+    c.arg(chatgpt_script()).arg("status");
+    run_cmd(c, Duration::from_secs(30)).await
+}
+
+/// Opens an http(s) link or an existing local file in the default macOS app.
+#[tauri::command]
+fn open_external(target: String) -> Result<(), String> {
+    let t = expand_tilde(&target);
+    let ok = t.starts_with("https://") || t.starts_with("http://") || (t.starts_with('/') && Path::new(&t).exists());
+    if !ok {
+        return Err("only http(s) links and existing files can be opened".into());
+    }
+    std::process::Command::new("open").arg(&t).status().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// The hivey fleet page (Agents, Tasks, Board, List, Jobs, Dashboards, Self-improve), served by the
+/// hivey-agent-map skill on 127.0.0.1. Its own `serve.ensure()` reuses the running server or starts one.
+#[tauri::command]
+async fn fleet_url() -> Result<String, String> {
+    let scripts = home_dir().join(".claude/skills/hivey-agent-map/scripts");
+    if !scripts.join("serve.py").is_file() {
+        return Err("the hivey-agent-map skill is not installed (~/.claude/skills/hivey-agent-map)".into());
+    }
+    let mut c = cmd("python3");
+    c.args(["-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import serve; print(serve.ensure() or '')"])
+        .arg(&scripts);
+    let o = run_cmd(c, Duration::from_secs(30)).await?;
+    let port: u16 = o.stdout.trim().parse().map_err(|_| format!("the fleet page server did not start: {}", o.stderr.trim()))?;
+    Ok(format!("http://127.0.0.1:{port}/fleet/"))
+}
+
+/// Publishes superapp's chats to ~/.hivey/superapp/desks.json for the hivey fleet page, which shows them
+/// as agents and tasks next to hivey's. Written whole and atomically (temp file + rename).
+#[tauri::command]
+fn publish_desks(desks: Value) -> Result<(), String> {
+    let Value::Array(list) = desks else {
+        return Err("desks must be a list".into());
+    };
+    let dir = home_dir().join(".hivey/superapp");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let body = serde_json::json!({ "pid": std::process::id(), "desks": list });
+    let text = serde_json::to_string(&body).map_err(|e| e.to_string())?;
+    if text.len() > 2_000_000 {
+        return Err("desks too large".into());
+    }
+    let tmp = dir.join("desks.json.tmp");
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, dir.join("desks.json")).map_err(|e| e.to_string())
+}
+
+/// Folder of the sample files the Showcase chat embeds (bundled as app resources).
+#[tauri::command]
+fn demo_dir(app: tauri::AppHandle) -> Result<String, String> {
+    use tauri::Manager;
+    let dir = app.path().resource_dir().map_err(|e| e.to_string())?.join("demo");
+    Ok(dir.display().to_string())
+}
+
+/// Appends a line from the UI to ~/Library/Logs/superapp/ui.log (blocked loads, render problems).
+#[tauri::command]
+fn ui_log(line: String) {
+    use std::io::Write as _;
+    let dir = home_dir().join("Library/Logs/superapp");
+    let line: String = line.chars().take(4000).collect();
+    tracing::info!("ui: {line}");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("ui.log")) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+/// `SUPERAPP_OPEN=showcase` opens the Showcase chat at launch; `cg-last` the newest ChatGPT chat.
+#[tauri::command]
+fn startup_view() -> Option<String> {
+    std::env::var("SUPERAPP_OPEN").ok()
+}
+
+pub fn run() {
+    tracing_subscriber::fmt().with_writer(std::io::stderr).init();
+    let result = tauri::Builder::default()
+        .manage(Running::default())
+        .invoke_handler(tauri::generate_handler![
+            home,
+            claude_send,
+            claude_stop,
+            hivey_agents,
+            hivey_panes,
+            pane_send,
+            hivey_send,
+            agent_transcript,
+            chatgpt_send,
+            chatgpt_release,
+            chatgpt_reread,
+            chatgpt_status,
+            open_external,
+            demo_dir,
+            fleet_url,
+            publish_desks,
+            startup_view,
+            ui_log
+        ])
+        .run(tauri::generate_context!());
+    if let Err(e) = result {
+        tracing::error!("superapp failed: {e}");
+        std::process::exit(1);
+    }
+}

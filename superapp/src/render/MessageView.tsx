@@ -1,0 +1,166 @@
+import { useState } from "react";
+import type { Block, Msg } from "../lib/claude";
+import { findMedia, type MediaRef } from "../lib/media";
+import { Markdown } from "./Markdown";
+import { ThumbStrip } from "./Media";
+
+type Tool = Extract<Block, { kind: "tool" }>;
+type Piece = { kind: "text"; text: string; key: string } | { kind: "run"; blocks: Block[]; media: MediaRef[]; key: string };
+
+function summarize(input: unknown): string {
+  const i = (input ?? {}) as Record<string, unknown>;
+  const v = i.description ?? i.command ?? i.file_path ?? i.path ?? i.pattern ?? i.url ?? i.query ?? i.prompt;
+  return typeof v === "string" ? v.split("\n")[0].slice(0, 160) : "";
+}
+
+const stateOf = (b: Tool) => (b.result === undefined ? "running" : b.isError ? "error" : "done");
+
+function ToolRow({ b }: { b: Tool }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={`tool-row ${stateOf(b)}`}>
+      <button className="tool-head" onClick={() => setOpen(!open)}>
+        <span className="dot" />
+        <span className="tool-name">{b.name}</span>
+        <span className="tool-sum">{summarize(b.input)}</span>
+        <span className="chev">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && (
+        <div className="tool-body">
+          <pre className="small">{JSON.stringify(b.input, null, 2)}</pre>
+          {b.result !== undefined && <pre className="small result">{b.result.slice(0, 20000)}</pre>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Thinking({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="tool-row thinking">
+      <button className="tool-head" onClick={() => setOpen(!open)}>
+        <span className="think-icon">✻</span>
+        <span className="tool-name">Thinking</span>
+        <span className="tool-sum">{text.split("\n")[0].slice(0, 160)}</span>
+        <span className="chev">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && <div className="thinking-body">{text}</div>}
+    </div>
+  );
+}
+
+/** A run of tool calls and thinking between two pieces of text, folded into one line. */
+function Run({ blocks, media, live }: { blocks: Block[]; media: MediaRef[]; live: boolean }) {
+  const [open, setOpen] = useState(false);
+  const tools = blocks.filter((b): b is Tool => b?.kind === "tool");
+  const running = tools.find((t) => t.result === undefined);
+  const errors = tools.filter((t) => t.isError).length;
+  const names = [...new Set(tools.map((t) => t.name))];
+  const state = running && live ? "running" : errors ? "error" : "done";
+  const label = running && live
+    ? `${running.name}: ${summarize(running.input) || "working…"}`
+    : tools.length
+      ? `${tools.length} ${tools.length === 1 ? "step" : "steps"} · ${names.slice(0, 4).join(", ")}${names.length > 4 ? "…" : ""}`
+      : "Thought about it";
+  return (
+    <div className={`run ${state}`}>
+      <button className="run-head" onClick={() => setOpen(!open)}>
+        <span className="dot" />
+        <span className="run-label">{label}</span>
+        {errors > 0 && <span className="run-err">{errors} failed</span>}
+        <span className="chev">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && (
+        <div className="run-body">
+          {blocks.map((b, i) =>
+            b?.kind === "tool" ? <ToolRow key={b.id ?? i} b={b} /> : b?.kind === "thinking" ? <Thinking key={i} text={b.text} /> : null,
+          )}
+        </div>
+      )}
+      <ThumbStrip refs={media} />
+    </div>
+  );
+}
+
+/** Splits a turn's blocks into text and folded runs; media shown in text or earlier is not repeated. */
+function pieces(msgs: Msg[], seen: Set<string>): Piece[] {
+  const blocks = msgs.flatMap((m) => m.blocks.filter(Boolean));
+  const inText = new Set<string>();
+  for (const b of blocks) if (b.kind === "text") for (const r of findMedia(b.text)) inText.add(r.src);
+  const out: Piece[] = [];
+  let run: Block[] = [];
+  const flush = () => {
+    if (!run.length) return;
+    const media: MediaRef[] = [];
+    for (const b of run) {
+      if (b.kind !== "tool") continue;
+      for (const r of findMedia(`${JSON.stringify(b.input)}\n${b.result ?? ""}`)) {
+        if (seen.has(r.src) || inText.has(r.src)) continue;
+        seen.add(r.src);
+        media.push(r);
+      }
+    }
+    out.push({ kind: "run", blocks: run, media, key: `r${out.length}` });
+    run = [];
+  };
+  for (const b of blocks) {
+    if (b.kind === "text") {
+      flush();
+      out.push({ kind: "text", text: b.text, key: `t${out.length}` });
+    } else run.push(b);
+  }
+  flush();
+  for (const s of inText) seen.add(s);
+  return out;
+}
+
+/** Consecutive assistant messages form one turn with a single header. */
+function turns(messages: Msg[]): Msg[][] {
+  const out: Msg[][] = [];
+  for (const m of messages) {
+    const last = out[out.length - 1];
+    if (last && m.role === "assistant" && last[0].role === "assistant") last.push(m);
+    else out.push([m]);
+  }
+  return out;
+}
+
+export function Conversation({ messages, label }: { messages: Msg[]; label?: string }) {
+  const seen = new Set<string>();
+  const name = label ?? "Claude";
+  return (
+    <>
+      {turns(messages).map((t) => {
+        const first = t[0];
+        if (first.role === "user") {
+          return (
+            <div key={first.id} className="msg user">
+              <div className="bubble"><Markdown text={first.blocks.map((b) => (b.kind === "text" ? b.text : "")).join("\n\n")} /></div>
+            </div>
+          );
+        }
+        const live = t.some((m) => m.streaming);
+        return (
+          <div key={first.id} className="msg assistant">
+            <div className="who">
+              <span className="avatar">{name[0]?.toUpperCase()}</span>
+              <span>{name}</span>
+              {live && <span className="live">working</span>}
+            </div>
+            <div className="body">
+              {pieces(t, seen).map((p, i, all) =>
+                p.kind === "text" ? (
+                  <Markdown key={p.key} text={p.text} streaming={live && i === all.length - 1} />
+                ) : (
+                  <Run key={p.key} blocks={p.blocks} media={p.media} live={live} />
+                ),
+              )}
+              {live && <span className="cursor" />}
+            </div>
+          </div>
+        );
+      })}
+    </>
+  );
+}

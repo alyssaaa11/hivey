@@ -1,0 +1,17 @@
+{
+  "type": "excalidraw",
+  "version": 2,
+  "elements": [
+    { "type": "ellipse", "id": "you", "x": 0, "y": 120, "width": 150, "height": 80, "backgroundColor": "#ffec99", "fillStyle": "solid", "label": { "text": "You" } },
+    { "type": "rectangle", "id": "app", "x": 260, "y": 105, "width": 200, "height": 110, "backgroundColor": "#ffd8a8", "fillStyle": "solid", "roundness": { "type": 3 }, "label": { "text": "superapp\nrich UI" } },
+    { "type": "rectangle", "id": "claude", "x": 580, "y": 0, "width": 190, "height": 70, "backgroundColor": "#d0bfff", "fillStyle": "solid", "roundness": { "type": 3 }, "label": { "text": "Claude Code" } },
+    { "type": "rectangle", "id": "gpt", "x": 580, "y": 125, "width": 190, "height": 70, "backgroundColor": "#b2f2bb", "fillStyle": "solid", "roundness": { "type": 3 }, "label": { "text": "ChatGPT app" } },
+    { "type": "rectangle", "id": "agents", "x": 580, "y": 250, "width": 190, "height": 70, "backgroundColor": "#a5d8ff", "fillStyle": "solid", "roundness": { "type": 3 }, "label": { "text": "hivey agents" } },
+    { "type": "arrow", "x": 150, "y": 160, "start": { "id": "you" }, "end": { "id": "app" }, "label": { "text": "ask" } },
+    { "type": "arrow", "x": 460, "y": 140, "start": { "id": "app" }, "end": { "id": "claude" } },
+    { "type": "arrow", "x": 460, "y": 160, "start": { "id": "app" }, "end": { "id": "gpt" } },
+    { "type": "arrow", "x": 460, "y": 180, "start": { "id": "app" }, "end": { "id": "agents" } },
+    { "type": "text", "x": 250, "y": 250, "text": "tables, diagrams,\ncharts, video, audio", "fontSize": 16, "strokeColor": "#868e96" }
+  ],
+  "appState": {}
+}
