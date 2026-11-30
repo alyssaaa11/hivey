@@ -94,6 +94,12 @@ Registered in `~/.claude/settings.json` (Codex: `~/.codex/hooks.json`).
 | `~/.claude/hooks/hivey-secret-scan.py` (Bash) | block a `git commit` that contains secrets; same safety switch | now |
 | `~/.claude/hooks/hivey-swarm-guard.py` (Bash, Read, Edit, Write, Grep, Glob) | swarm isolation: a worker can't open or search another agent's folder, the coordinator's notes or the raw message log; paths sent to it in a message stay open. Does nothing outside swarm workers; off per swarm with `"isolation": false` in `.swarm/agents.json`, per session with `HIVEY_ISOLATION=off` | now |
 
+## Claude Code settings
+
+| Setting | What it does | Status |
+|---|---|---|
+| `"advisorModel": "fable"` in `~/.claude/settings.json` | turns on Claude Code's advisor (a stronger reviewer model) in every Claude Code session. Set once per computer by install/update (`~/.hivey/advisor.json` records it); a value already there is kept, and removing the key turns it off for good | now |
+
 Installing or updating replaces older hooks they cover (a damage-control folder,
 `secret_scan.py`, `agents_stop.py`): unregistered, files moved to `~/.hivey/old/`. The
 user's other hooks stay as they are. Source: `hooks/` in the repo.

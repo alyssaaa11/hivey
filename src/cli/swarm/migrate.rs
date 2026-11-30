@@ -18,6 +18,8 @@ const USAGE: &str = "usage: hivey migrate [--dry-run]
     ~/.codex/skills (now ~/.agents/skills): moved to ~/.hivey/old/, never deleted
   - the hivey agent's brief (~/.hivey/agent/CLAUDE.md): the sections hivey marks are brought up
     to date, the rest is left alone; the old brief is kept in ~/.hivey/old/
+  - Claude Code's advisor on by default: \"advisorModel\": \"fable\" in ~/.claude/settings.json,
+    once per computer (a value already there is kept; remove the key to turn it off for good)
   --dry-run   only show what would change";
 
 pub(crate) fn run(args: &[String]) -> std::io::Result<i32> {
@@ -70,6 +72,10 @@ pub(super) fn leftovers(home: &Path, dry: bool) -> std::io::Result<()> {
     }
     // hivey's Claude Code hooks (safety switch, spoken summaries), replacing older ones.
     for line in super::safety::apply(home, dry)? {
+        println!("{line}");
+    }
+    // Claude Code's advisor on by default (advisorModel: fable), once per computer.
+    for line in super::advisor::apply(home, dry)? {
         println!("{line}");
     }
     Ok(())

@@ -7,6 +7,7 @@ use std::io::{BufRead, Write};
 use crate::api::schema::{Method, PaneTarget, Request};
 use crate::swarm::SwarmParams;
 
+mod advisor;
 mod agent_map;
 mod agent_settings;
 mod claude_md;

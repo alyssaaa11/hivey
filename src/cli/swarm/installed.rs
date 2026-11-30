@@ -166,6 +166,18 @@ fn inventory(home: &Path, config_dir: &Path) -> String {
     );
     section("Hooks (Claude Code / Codex)", hooks, "none");
 
+    // hivey: the advisor default `hivey migrate` sets once (see `super::advisor`).
+    let advisor = serde_json::from_str::<serde_json::Value>(&settings)
+        .ok()
+        .and_then(|value| value["advisorModel"].as_str().map(str::to_string));
+    let advisor = vec![match advisor {
+        Some(model) => {
+            format!("advisorModel: {model} (Claude Code advisor on; remove the key to turn it off)")
+        }
+        None => "advisorModel: not set (Claude Code advisor off)".to_string(),
+    }];
+    section("Claude Code settings", advisor, "none");
+
     let agents = hivey_entries(&home.join(".claude/agents"), ".md")
         .into_iter()
         .map(|path| {
