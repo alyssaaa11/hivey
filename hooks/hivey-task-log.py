@@ -31,7 +31,7 @@ def short(text):
 
 def prompt_from(text):
     """`you`, `bus` or `other`, and your words when it was you (the fleet's typed_by_you)."""
-    if text.startswith("[Request interrupted"):
+    if text.startswith(("[Request interrupted", "<task-notification>")):  # an interrupt, a background job's result
         return "other", ""
     if not text.startswith("[hivey"):
         return "you", text

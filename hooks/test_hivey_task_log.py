@@ -30,6 +30,7 @@ class TaskLog(unittest.TestCase):
         self.assertEqual(log.prompt_from("[hivey] from ceo: check the KPIs"), ("bus", ""))
         self.assertEqual(log.prompt_from("[hivey] from human (slack): ship it\nmore"), ("you", "ship it"))
         self.assertEqual(log.prompt_from("[Request interrupted by user]")[0], "other")
+        self.assertEqual(log.prompt_from("<task-notification> <task-id>b1</task-id>")[0], "other")
 
     def test_stop_keeps_the_done_words_and_skips_a_hook_loop(self):
         line = json.loads(log.line_for({"hook_event_name": "Stop", "last_assistant_message": "All good.\nDONE: `jobs fixed`"}, "T"))

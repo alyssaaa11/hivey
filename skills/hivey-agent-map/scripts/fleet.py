@@ -719,35 +719,67 @@ def task_log(limit_bytes: int = 600_000) -> list[dict]:
     return out
 
 
+def log_line_of(desk: dict, e: dict) -> bool:
+    """This task-log line was written by this desk's agent: by Claude session, or for lines without one
+    (Codex, Grok, agy) by pane within the same hivey session."""
+    if e.get("session"):
+        return bool(desk.get("session")) and e["session"] == desk["session"]
+    hvs = "" if desk.get("hv_session") in (None, "default") else desk["hv_session"]
+    return bool(desk.get("pane")) and e.get("pane") == desk["pane"] and (e.get("hv_session") or "") in ("", hvs)
+
+
+def last_prompt_at(desk: dict, entries: list[dict]) -> str:
+    """When the hook last saw a prompt reach this desk's agent (yours, the bus or a schedule), or ""."""
+    return next((e["ts"] for e in reversed(entries) if e["event"] == "prompt" and log_line_of(desk, e)), "")
+
+
+def stale_question(summary: dict, summarized_at: str | None, prompt_at: str) -> bool:
+    """A kept summary's "needs you" is out of date once the agent got a prompt after it was written: it
+    was answered or the agent moved on. The live pass keeps summaries without the model, so without
+    this an old question stays on the card until the next model pass."""
+    if not summary.get("needs_you") or not prompt_at or not summarized_at:
+        return False
+    try:
+        return dt.datetime.fromisoformat(prompt_at.replace("Z", "+00:00")) > \
+            dt.datetime.fromisoformat(summarized_at.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+
+
 def task_of(desk: dict, entries: list[dict]) -> dict:
     """The task this desk's agent named in the log, if it still stands: {title, started, done_at, done}.
     Lines match by Claude session; lines without one (Codex, Grok, agy) by pane within the same hivey
     session. A title stops standing once the agent said done and you then asked something new: that new
-    work has no title yet, so the model's guess is used until the agent names it."""
-    sess, pane = desk.get("session"), desk.get("pane")
-    hvs = "" if desk.get("hv_session") in (None, "default") else desk["hv_session"]
-
-    def mine(e: dict) -> bool:
-        if e.get("session"):
-            return bool(sess) and e["session"] == sess
-        return bool(pane) and e.get("pane") == pane and (e.get("hv_session") or "") in ("", hvs)
-
+    work has no title yet, so the model's guess is used until the agent names it.
+    When the agent named no task (it forgot `hivey task start`), the task you last asked for still gets
+    its finish from the hook: the `DONE:` words of the turn that answered your last prompt. Then the
+    title is "" (the model's guess shows) and done_by is "hook"."""
     title = done = None
     you_after_done = False
+    turn_you = False  # the turn under way was started by you (not the bus, a schedule or a notification)
+    hook_done = None
     for e in entries:
-        if not mine(e):
+        if not log_line_of(desk, e):
             continue
         ev = e["event"]
         if ev == "title":
             title, done, you_after_done = e, None, False
         elif ev == "done" and title:
             done, you_after_done = e, False
-        elif ev == "prompt" and done and e.get("from") == "you":
-            you_after_done = True
-    if not title or you_after_done:
-        return {}
-    return {"title": title.get("title", ""), "started": title["ts"],
-            "done_at": done["ts"] if done else None, "done": (done or {}).get("note", "")}
+        elif ev == "prompt":
+            turn_you = e.get("from") == "you" and not (e.get("note") or "").startswith("<task-notification>")
+            if turn_you:
+                hook_done = None
+                if done:
+                    you_after_done = True
+        elif ev == "stop" and turn_you and e.get("note"):
+            hook_done = e
+    if title and not you_after_done:
+        return {"title": title.get("title", ""), "started": title["ts"],
+                "done_at": done["ts"] if done else None, "done": (done or {}).get("note", "")}
+    if hook_done:
+        return {"title": "", "started": None, "done_at": hook_done["ts"], "done": hook_done["note"], "done_by": "hook"}
+    return {}
 
 
 def collect(hv: str, sessions: list[dict] | None = None) -> list[dict]:
@@ -784,6 +816,7 @@ def collect(hv: str, sessions: list[dict] | None = None) -> list[dict]:
         d["compacted_at"] = log.get("compacted_at")
         d["auto"] = automode.summary(d["id"])
         d["task_log"] = task_of(d, tasks)
+        d["_prompt_at"] = last_prompt_at(d, tasks)
     return people
 
 
@@ -879,6 +912,8 @@ def _run(hv: str, model: str, use_llm: bool, quick: bool = False) -> int:
         if d["task_log"].get("title"):  # the agent named its task itself: that beats the model's guess
             d["summary"] = {**d["summary"], "task": d["task_log"]["title"], "task_by": "agent"}
         s = d["summary"]
+        if d["status"] != "blocked" and stale_question(s, d.get("summarized_at"), d.get("_prompt_at", "")):
+            d["summary"] = s = {**s, "needs_you": ""}
         if d["context_pct"] >= 85 and s.get("advice") == "keep":  # a model can be too gentle
             s["advice"], s["advice_why"] = "compact", f"context at {d['context_pct']}%"
         if d["context_pct"] < 40 and s.get("advice") == "compact":  # already compacted since that summary
@@ -893,7 +928,7 @@ def _run(hv: str, model: str, use_llm: bool, quick: bool = False) -> int:
         log = d.pop("_log", {})
         d["tools"] = log.get("tools", [])[-5:]
         d["screen"] = "\n".join(d["screen"].splitlines()[-30:])
-        for k in ("folder", "model_hint", "log_uuid", "fp"):
+        for k in ("folder", "model_hint", "log_uuid", "fp", "_prompt_at"):
             d.pop(k, None)
     order = {"blocked": 0, "working": 1, "done": 2, "idle": 3}
     people.sort(key=lambda d: (order.get(d["status"], 4), -d["context_pct"], d["name"]))

@@ -328,11 +328,19 @@ const saidText = t => { const x = String(t || '').replace(/\[Image #\d+\]\s*/g, 
 // wrote from your requests, else its current job (never your raw words)
 const taskTitle = t => t.a.task_log?.title || (t.mine && t.a.summary?.task) || t.a.summary?.job || t.a.name;
 const taskDone = t => t?.a?.task_log?.done_at ? `<div class="asked"><b>✅ Finished · ${esc(taskWhen(t.a.task_log.done_at))}</b>${esc(t.a.task_log.done || '')}</div>` : '';
+// a task the agent finished (its `hivey task done`, or the DONE: words the hook logged) says so while
+// the agent is not on something else; otherwise the agent's state and when you asked
+function taskLabel(t) {
+  const a = t.a, fin = a.task_log?.done_at;
+  if (fin && !a.asleep && !a.hibernated && a.status !== 'working' && tone(a) !== 'needs')
+    return `✅ Finished · ${esc(taskWhen(fin))}`;
+  return `${toneLabel(a)} · ${esc(taskWhen(t.at))}`;
+}
 function taskTile(t) {
   const a = t.a;
   return `<button class="tile task ${tone(a)}${t.mine ? '' : ' auto'}${roomPick === a.id ? ' picked' : ''}" data-pick="${esc(a.id)}" title="${esc(a.name)}${t.mine ? ' · you asked: ' + esc(saidText(a.you_said)) : ' · ran on its own'}${a.task_log?.title ? ' · title written by the agent' : ''}">
     <span class="tw">${esc(a.emoji)} ${esc(a.name)}</span><span class="tt">${esc(taskTitle(t))}</span>
-    <span class="sl"><i></i>${toneLabel(a)} · ${esc(taskWhen(t.at))}</span></button>`;
+    <span class="sl"><i></i>${taskLabel(t)}</span></button>`;
 }
 // the Tasks room's tabs: how far back to look, and whether agents that ran on their own count
 function taskTabs(list) {
