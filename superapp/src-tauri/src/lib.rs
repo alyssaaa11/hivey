@@ -856,9 +856,17 @@ async fn raise_main(app: AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     if stage_manager_on() {
         app.hide().map_err(|e| e.to_string())?;
-        // AppKit finishes hiding after the call returns: showing at once is lost and the app stays hidden.
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        for _ in 0..10 {
+        // AppKit finishes hiding after the call returns, sometimes well after: a show that lands before
+        // the hide finished is undone and the app stays hidden (another app, e.g. Terminal, in front).
+        // So wait until the window is really gone (hidden windows report not visible), then show.
+        for _ in 0..30 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if !w.is_visible().unwrap_or(false) {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        for _ in 0..20 {
             app.show().map_err(|e| e.to_string())?;
             tokio::time::sleep(Duration::from_millis(100)).await;
             if w.is_visible().unwrap_or(true) {
@@ -868,7 +876,19 @@ async fn raise_main(app: AppHandle) -> Result<(), String> {
     }
     let _ = w.unminimize();
     w.show().map_err(|e| e.to_string())?;
-    w.set_focus().map_err(|e| e.to_string())
+    w.set_focus().map_err(|e| e.to_string())?;
+    // Make sure it ended up in front; ask again if not (a late hide or another app took the focus).
+    for _ in 0..10 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if w.is_focused().unwrap_or(true) {
+            break;
+        }
+        #[cfg(target_os = "macos")]
+        let _ = app.show();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]

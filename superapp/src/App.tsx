@@ -214,6 +214,23 @@ function AgentView({ a, onBack, detailsMode, openDetails }: { a: AgentChat; onBa
     };
   }, [a.cwd, a.session]);
 
+  // ⌘← (or ⌘[) goes back to the page you came from. While you type in a box, ⌘← keeps moving the cursor
+  // to the line's start unless the box is empty.
+  useEffect(() => {
+    if (!onBack) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.shiftKey || e.altKey || e.ctrlKey) return;
+      if (e.key !== "ArrowLeft" && e.key !== "[") return;
+      const t = e.target as HTMLElement | null;
+      const typing = t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.isContentEditable);
+      if (typing && e.key === "ArrowLeft" && ((t as HTMLInputElement).value ?? t.textContent ?? "") !== "") return;
+      e.preventDefault();
+      onBack();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onBack]);
+
   const send = (t: string) => {
     const done = () => setNote(a.swarm ? null : "sent to the pane");
     const fail = (e: unknown) => setNote(`not sent: ${e}`);
@@ -225,7 +242,7 @@ function AgentView({ a, onBack, detailsMode, openDetails }: { a: AgentChat; onBa
     <div className="with-details">
     <div className="pane">
       <div className="toolbar">
-        {onBack && <button className="back-btn" onClick={onBack} title="Back to the page you came from">← Back</button>}
+        {onBack && <button className="back-btn" onClick={onBack} title="Back to the page you came from (⌘←)">← Back</button>}
         <strong>{a.group} / {a.title}</strong>
         <span className={`badge ${a.status}`}>{a.status}</span>
         <span className="muted small">{a.kind ?? "agent"} · {a.outside ? "outside hivey" : a.main ? "swarm agent" : "side chat"} · {a.cwd}</span>
