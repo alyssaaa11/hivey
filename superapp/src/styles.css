@@ -312,9 +312,8 @@ body.dragging { cursor: grabbing; }
 .fold.popout { margin-left: auto; font-size: 13px; }
 .fold.popout + .fold { margin-left: 0; }
 .menu-window { height: 100vh; background: #11141d; }
-.menu-window .sidebar { position: static; width: auto; height: 100vh; max-height: none; border: none; border-radius: 0; box-shadow: none; padding-top: 30px; }
+.menu-window .sidebar { position: static; width: auto; height: 100vh; max-height: none; border: none; border-radius: 0; box-shadow: none; }
 .menu-window .brand { cursor: default; }
-.menu-drag { position: fixed; top: 0; left: 0; right: 0; height: 30px; z-index: 5; cursor: grab; }
 .menu-window .brand { cursor: grab; }
 .settings-card + .settings-card { margin-top: 16px; }
 .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 10px 0; }

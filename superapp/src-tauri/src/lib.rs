@@ -817,7 +817,11 @@ fn menu_window(app: AppHandle, open: bool) -> Result<(), String> {
         .inner_size(270.0, 600.0)
         .min_inner_size(200.0, 160.0)
         .always_on_top(true)
-        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        // A real (transparent) title bar above the menu, not one laid over it: macOS moves the window
+        // from it itself. Over the page (Overlay), clicks in that strip stopped reaching anything after
+        // a resize and the menu could not be moved.
+        .title_bar_style(tauri::TitleBarStyle::Transparent)
+        .background_color(tauri::window::Color(17, 20, 29, 255))
         .hidden_title(true)
         // While another app is active, the first click on the menu acts (macOS would only use it to
         // bring hivey forward, and the chat or page clicked would not open).

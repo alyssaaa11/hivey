@@ -1105,8 +1105,8 @@ export function MenuWindowApp() {
     };
   }, []);
   const act = (a: MenuAction) => emitTo("main", "menu-action", a).catch(() => {});
-  // The top strip and the title move the window (the window has no title bar of its own). The window
-  // follows the pointer itself: macOS's own window drag (startDragging) silently did nothing here.
+  // The title row moves the window too (besides the title bar above it). The window follows the
+  // pointer itself: macOS's own window drag (startDragging) silently did nothing here.
   const drag = (e: React.PointerEvent) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
     e.preventDefault();
@@ -1137,7 +1137,6 @@ export function MenuWindowApp() {
   };
   return (
     <div className="menu-window" style={{ "--acc": state?.acc ?? "245 184 61" } as CSSProperties}>
-      <div className="menu-drag" onPointerDown={drag} title="Drag to move the menu" />
       <aside className="sidebar" style={menuBgStyle(state?.data.menuBg)}>
         <div className="brand" onPointerDown={drag}>
           <span className="logo"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="9" fill="#9befc8" /><path d="M10 9h7v9h6V9h7v23h-7V22h-6v10h-7z" fill="#122319" /></svg></span><span className="brand-name">hivey</span>
