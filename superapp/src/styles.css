@@ -464,3 +464,9 @@ body.resizing-chat iframe { pointer-events: none; }
 .msg.user.queued .bubble { border-style: dashed; }
 .queued-note { font-size: 12px; color: var(--muted, #9aa3b5); display: flex; align-items: center; gap: 6px; }
 .queued-note .x { background: none; border: 0; color: inherit; cursor: pointer; font-size: 14px; padding: 0 2px; }
+/* an agent chat's one-click Claude Code commands (compact, clear, advisor) */
+.agent-cmds { display: inline-flex; gap: 6px; margin-left: auto; align-items: center; }
+.agent-cmds button, .agent-cmds select { font-size: 12.5px; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line, #2f3647); background: rgba(20,24,36,.7); color: inherit; cursor: pointer; }
+.agent-cmds button:disabled { opacity: .45; cursor: default; }
+.agent-cmds button.danger { border-color: #f87171; color: #fecaca; }
+.agent-cmds + .details-toggle { margin-left: 0; }

@@ -229,6 +229,7 @@ function AgentView({ a, onBack, detailsMode, openDetails }: { a: AgentChat; onBa
         <strong>{a.group} / {a.title}</strong>
         <span className={`badge ${a.status}`}>{a.status}</span>
         <span className="muted small">{a.kind ?? "agent"} · {a.main ? "swarm agent" : "side chat"} · {a.cwd}</span>
+        <AgentCommands a={a} onNote={setNote} />
         {detailsMode === "window" ? (
           <button className="details-toggle" onClick={() => api.detailsWindow(a.id).catch((err) => api.uiLog(`details window: ${err}`))} title="Its reports, last report, wiki and log, in their own window">ⓘ Details</button>
         ) : (
@@ -248,6 +249,38 @@ function AgentView({ a, onBack, detailsMode, openDetails }: { a: AgentChat; onBa
     </div>
     {detailsMode !== "window" && showDetails && <AgentDetails id={a.id} />}
     </div>
+  );
+}
+
+/** One-click Claude Code commands for an agent, typed into its pane: /compact, /clear (two clicks: it wipes
+ *  the conversation) and /advisor <model|off>. Compact and clear wait until the agent is idle. */
+function AgentCommands({ a, onNote }: { a: AgentChat; onNote: (n: string | null) => void }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(false), 4000);
+    return () => clearTimeout(t);
+  }, [armed]);
+  if (a.kind && a.kind !== "claude") return null; // the commands are Claude Code's
+  const busy = a.status === "working" || a.status === "blocked";
+  const run = (cmd: string, done: string) =>
+    api.paneSend(a.id, cmd).then(() => onNote(done), (e) => onNote(`${cmd} failed: ${e}`));
+  return (
+    <span className="agent-cmds">
+      <button disabled={busy} title={busy ? "It is working: compact when it is idle" : "Summarize its conversation to free context (/compact)"}
+        onClick={() => run("/compact", "compacting its conversation…")}>🗜 Compact</button>
+      <button disabled={busy} className={armed ? "danger" : ""} title={busy ? "It is working: clear when it is idle" : "Start its conversation fresh (/clear): click twice"}
+        onClick={() => { if (!armed) return setArmed(true); setArmed(false); run("/clear", "cleared: it starts fresh"); }}>
+        🧹 {armed ? "Click again to clear" : "Clear"}
+      </button>
+      <select value="" title="Let it consult a stronger model at key moments (/advisor)"
+        onChange={(e) => { const m = e.target.value; if (m) run(`/advisor ${m}`, m === "off" ? "advisor off" : `advisor: ${m}`); }}>
+        <option value="">🧠 Advisor…</option>
+        <option value="fable">Fable</option>
+        <option value="opus">Opus</option>
+        <option value="off">off</option>
+      </select>
+    </span>
   );
 }
 
