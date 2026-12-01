@@ -171,7 +171,7 @@ function ClaudeView({ c, update, onSend, onStop }: {
           ))}
         </div>
       )}
-      <Composer onSend={onSend} busy={c.chat.busy} onStop={onStop} queueWhileBusy placeholder={c.chat.busy ? "Add a message: it goes in when Claude finishes this turn…" : "Ask Claude…  (Enter to send, Shift+Enter for a new line)"} />
+      <Composer onSend={onSend} busy={c.chat.busy} onStop={onStop} queueWhileBusy placeholder="Enter your prompt here…" />
     </div>
   );
 }
@@ -256,7 +256,7 @@ function AgentView({ a, detailsMode, openDetails }: { a: AgentChat; detailsMode:
       ) : (
       <Composer
         onSend={send}
-        placeholder={a.swarm ? `Message ${a.swarm}/${a.agentKey} through the hivey bus (delivered when it's idle)…` : `Type into this chat's pane (${a.id}); Claude queues it if busy…`}
+        placeholder="Enter your prompt here…"
       />
       )}
     </div>
@@ -476,7 +476,7 @@ function ChatGptView({ c, update, onSend, onReread, waiting }: { c: CgChat; upda
           </div>
         )}
       </div>
-      <Composer onSend={onSend} busy={c.busy} placeholder="Ask ChatGPT…" />
+      <Composer onSend={onSend} busy={c.busy} placeholder="Enter your prompt here…" />
     </div>
   );
 }
