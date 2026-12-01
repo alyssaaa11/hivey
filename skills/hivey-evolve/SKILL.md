@@ -1,6 +1,6 @@
 ---
 name: hivey-evolve
-description: hivey's self-improvement loop. Agents' Claude Code hooks log facts (failed tools, compaction summaries, session ends); every Wednesday after the Claude weekly reset a review groups them into patterns, checks how hivey runs (failing jobs, duplicate agents, token savers), reads what changed at Anthropic, OpenAI and Google, refreshes and reads Claude Code's /insights report (session outcomes and friction), finds work the user repeats by hand, and asks the user yes/no per proposal on the self-improve page (hivey menu → self-improve). Use when the user mentions the self-improvement loop, "evolve", the Wednesday review, patterns agents repeat, or the self-improve page.
+description: hivey's self-improvement loop. Agents' Claude Code hooks log facts (failed tools, compaction summaries, session ends); every Wednesday after the Claude weekly reset a review groups them into patterns, checks how hivey runs (failing jobs, duplicate agents, token savers), reads what changed at Anthropic, OpenAI and Google, refreshes and reads Claude Code's /insights report (session outcomes and friction), finds work the user repeats by hand, and asks the user yes/no per proposal on the self-improve page (the hivey app's Self-improve; hivey menu → app). Use when the user mentions the self-improvement loop, "evolve", the Wednesday review, patterns agents repeat, or the self-improve page.
 ---
 
 # hivey evolve: the self-improvement loop
@@ -12,7 +12,7 @@ description: hivey's self-improvement loop. Agents' Claude Code hooks log facts 
 
 | Command | What it does |
 |---|---|
-| `hivey evolve open` | The self-improve page (also in the hivey menu): the loop, how hivey runs, patterns, the Wednesday review with yes/no buttons, AI updates, every step's log. |
+| `hivey evolve open` | The self-improve page (also the hivey app's Self-improve): the loop, how hivey runs, patterns, the Wednesday review with yes/no buttons, AI updates, every step's log. |
 | `hivey evolve status` | Hooks, schedule, facts this week, last review, locks, builder state. |
 | `hivey evolve critic calibrate` | Runs the Codex critic on 3 built-in diffs (2 must be blocked, 1 must pass); "Cross-family critic" counts as ready only after a run gets all 3 right. |
 | `hivey evolve critic review --item <date>#<n> --proposal F --diff F [--evidence F] [--user-asked "<words>"]` | One read-only Codex review of a change against the 10 blockers; any "no" or missing answer blocks. After 3 blocks in a row on one item it messages `hivey/master` and refuses another round unless the user asked for one (their words in `--user-asked`, confirmed by their Touch ID). |

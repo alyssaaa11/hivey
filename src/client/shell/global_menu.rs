@@ -4,16 +4,11 @@ use super::*;
 pub(super) enum ClientGlobalMenuAction {
     Binding(crate::input::KeybindAction),
     WhatsNew,
-    /// hivey: settings, opened on the pets tab
-    Pets,
     /// hivey: quiet mode on/off (no voice, no sounds, Slack posts held)
     Quiet,
-    /// hivey: open the agent fleet, what every live agent does now, with the agent jobs pages
-    /// (scheduled and background jobs) in its Jobs tab (`hivey agent-map fleet`)
-    AgentFleet,
-    /// hivey: the self-improve page: the learning loop, patterns found, the Wednesday review
-    /// with yes/no buttons and AI updates (`hivey evolve open`)
-    SelfImprove,
+    /// hivey: open the hivey desktop app (`hivey app`): chats, the agent fleet, tasks, jobs,
+    /// dashboards, self-improve and the pet in its settings, all in one window
+    App,
     /// hivey: restart every agent of the session (each once idle) to pick up updates; the
     /// first click arms it, the second runs `hivey hibernate restart all`
     RestartAgents,
@@ -79,8 +74,8 @@ pub(super) fn global_menu_items(
         ClientGlobalMenuAction::Quiet,
     ));
     if AGENT_MAP_SUPPORTED {
-        items.push(("agent fleet", ClientGlobalMenuAction::AgentFleet));
-        items.push(("self-improve", ClientGlobalMenuAction::SelfImprove));
+        // the app holds the agent fleet, self-improve and the pet (its settings)
+        items.push(("app", ClientGlobalMenuAction::App));
     }
     items.push((
         if RESTART_ARMED.load(std::sync::atomic::Ordering::Relaxed) {
@@ -90,9 +85,6 @@ pub(super) fn global_menu_items(
         },
         ClientGlobalMenuAction::RestartAgents,
     ));
-    if super::settings::PETS_SUPPORTED {
-        items.push(("pets", ClientGlobalMenuAction::Pets));
-    }
     items
 }
 
@@ -167,22 +159,9 @@ impl ClientShellState {
                 self.record_binding(crate::input::KeybindMatch::Action(binding), outcome)
             }
             ClientGlobalMenuAction::WhatsNew => self.open_release_notes(),
-            ClientGlobalMenuAction::Pets => {
-                self.open_settings_overlay();
-                self.select_settings_section(ClientSettingsSection::Pets, outcome);
-            }
-            ClientGlobalMenuAction::AgentFleet => {
-                outcome.actions.push(ClientShellAction::RunHivey(vec![
-                    "agent-map".to_string(),
-                    "fleet".to_string(),
-                ]))
-            }
-            ClientGlobalMenuAction::SelfImprove => {
-                outcome.actions.push(ClientShellAction::RunHivey(vec![
-                    "evolve".to_string(),
-                    "open".to_string(),
-                ]))
-            }
+            ClientGlobalMenuAction::App => outcome
+                .actions
+                .push(ClientShellAction::RunHivey(vec!["app".to_string()])),
             ClientGlobalMenuAction::RestartAgents => {
                 outcome.actions.push(ClientShellAction::RunHivey(vec![
                     "hibernate".to_string(),

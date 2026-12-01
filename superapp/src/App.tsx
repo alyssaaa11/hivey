@@ -568,6 +568,18 @@ const BACKGROUNDS: [string, string, string][] = [
   ["deepspace", "🌌 Deep space", "129 140 248"],
 ];
 
+/** Backgrounds you added (⚙ Settings → Backgrounds), served by the fleet page: id, name, picture address. */
+let CUSTOM_BG: { id: string; name: string; url: string }[] = [];
+/** Every background a picker offers: the built-in ones, then yours. */
+const allBackgrounds = (): [string, string, string][] => [...BACKGROUNDS, ...CUSTOM_BG.map((b) => [b.id, `🖼 ${b.name}`, "245 184 61"] as [string, string, string])];
+/** Where a background's picture is. */
+const bgUrl = (id: string) => CUSTOM_BG.find((b) => b.id === id)?.url ?? `/rooms/${id}.jpg`;
+/** Takes the fleet server's list of your backgrounds (its addresses are relative to the fleet page). */
+async function setCustomBackgrounds(list: { id: string; name: string; url: string }[] | undefined) {
+  const base = await api.fleetUrl().catch(() => "");
+  CUSTOM_BG = (list ?? []).map((b) => ({ ...b, url: base + b.url }));
+}
+
 /** Each page keeps its own background (picked top right of it): the chats, Showcase and Settings; and the
  * menu's (picked in Settings). The old single chat background is where the pages start. */
 type PageKey = "chat" | "showcase" | "settings" | "menu";
@@ -580,19 +592,19 @@ function usePageBackgrounds() {
     try {
       saved = JSON.parse(localStorage.getItem(PAGE_BG_KEY) ?? "{}");
     } catch { /* first launch */ }
-    const ok = (v?: string) => (v && BACKGROUNDS.some((b) => b[0] === v) ? v : undefined);
+    const ok = (v?: string) => (v && (BACKGROUNDS.some((b) => b[0] === v) || v.startsWith("c-")) ? v : undefined);
     return { chat: ok(saved.chat) ?? start, showcase: ok(saved.showcase) ?? start, settings: ok(saved.settings) ?? start, menu: ok(saved.menu) ?? "plain" };
   });
   useEffect(() => localStorage.setItem(PAGE_BG_KEY, JSON.stringify(map)), [map]);
   const set = (k: PageKey, v: string) => setMap((m) => ({ ...m, [k]: v }));
-  const of = (k: PageKey) => BACKGROUNDS.find((b) => b[0] === map[k]) ?? BACKGROUNDS[0];
+  const of = (k: PageKey) => allBackgrounds().find((b) => b[0] === map[k]) ?? BACKGROUNDS[0];
   return { map, set, of };
 }
 
 /** The menu's own picture (Settings → Menu background) under its frosted glass, or nothing for Plain. */
 function menuBgStyle(id: string | undefined): CSSProperties {
   if (!id || id === "plain") return {};
-  return { backgroundImage: `linear-gradient(rgba(12,15,24,.62), rgba(12,15,24,.82)), url('/rooms/${id}.jpg')`, backgroundSize: "cover", backgroundPosition: "center" };
+  return { backgroundImage: `linear-gradient(rgba(12,15,24,.62), rgba(12,15,24,.82)), url('${bgUrl(id)}')`, backgroundSize: "cover", backgroundPosition: "center" };
 }
 
 // ---------- the menu: a floating card you drag by its title and fold into a pill ----------
@@ -727,7 +739,110 @@ function FleetSettingsCards({ onDetailsMode }: { onDetailsMode: (m: string) => v
   );
 }
 
-function SettingsView({ menuBg, setMenuBg, onDetailsMode }: { menuBg: string; setMenuBg: (b: string) => void; onDetailsMode: (m: string) => void }) {
+/** ⚙ Settings → Pet: the desktop pet that rides along with hivey (or none). */
+function PetCard() {
+  const [list, setList] = useState<{ current: string | null; pets: { id: string; name: string; about: string }[] } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    api.petList().then(setList, (e) => setNote(String(e)));
+  }, []);
+  const choose = (id: string | null) => {
+    setBusy(id ?? "off");
+    setNote(id ? "Switching… the first time a pet is built, about a minute." : null);
+    api.petUse(id).then(
+      () => {
+        setList((l) => (l ? { ...l, current: id } : l));
+        setNote(id ? "Done: it's on your desktop." : "The pet is off.");
+      },
+      (e) => setNote(String(e)),
+    ).finally(() => setBusy(null));
+  };
+  const pets = [...(list?.pets ?? []).map((p) => ({ ...p, icon: p.id === "hivey-h" ? "🟩" : p.id === "hivey-dot" ? "⚫" : p.id === "hivey-prompt" ? "💻" : "🐾" })),
+    { id: "", name: "No pet", about: "nothing on the desktop", icon: "🚫" }];
+  return (
+    <div className="settings-card">
+      <h2>🐾 Pet</h2>
+      <p className="muted small">A little hivey that lives on your desktop and reacts to your agents. Right-click it to switch or turn it off too.</p>
+      <div className="pet-grid">
+        {list && pets.map((p) => {
+          const on = (list.current ?? "") === p.id;
+          return (
+            <button key={p.id || "none"} className={`pet ${on ? "on" : ""}`} disabled={!!busy} onClick={() => !on && choose(p.id || null)}>
+              <span className="pet-icon">{busy === (p.id || "off") ? "⏳" : p.icon}</span>
+              <b>{p.name}</b>
+              <span className="muted small">{p.about}</span>
+            </button>
+          );
+        })}
+        {!list && !note && <p className="muted small">Loading the pets…</p>}
+      </div>
+      {note && <p className="muted small">{note}</p>}
+    </div>
+  );
+}
+
+/** ⚙ Settings → Backgrounds: add your own images or GIFs with a name, or remove them. */
+function BackgroundsCard({ onChange }: { onChange: (list?: { id: string; name: string; url: string }[]) => void }) {
+  const [name, setName] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const add = async () => {
+    if (!file || !name.trim()) return;
+    if (file.size > 25 * 1024 * 1024) return setNote("That file is over 25 MB.");
+    setBusy(true);
+    setNote(null);
+    try {
+      const data = await new Promise<string>((ok, fail) => {
+        const r = new FileReader();
+        r.onload = () => ok(String(r.result).split(",", 2)[1] ?? "");
+        r.onerror = () => fail(r.error);
+        r.readAsDataURL(file);
+      });
+      const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+      const j = await api.fleetSettings({ add_background: { name: name.trim(), ext, data } });
+      if (j.error) setNote(j.error);
+      else {
+        onChange(j.custom_backgrounds);
+        setNote(`Added “${name.trim()}”: it's in every background picker now.`);
+        setName("");
+        setFile(null);
+        if (fileRef.current) fileRef.current.value = "";
+      }
+    } catch (e) {
+      setNote(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = (id: string) =>
+    api.fleetSettings({ remove_background: id }).then((j) => onChange(j.custom_backgrounds), (e) => setNote(String(e)));
+  return (
+    <div className="settings-card">
+      <h2>🖼 Backgrounds</h2>
+      <p className="muted small">Add your own images or animated GIFs. They join the built-in ones in every background picker: the pages, the menu, Agents, Tasks, Board, List and Dashboards.</p>
+      <div className="bg-grid">
+        {CUSTOM_BG.map((b) => (
+          <div key={b.id} className="bg-tile" style={{ backgroundImage: `url('${b.url}')` }}>
+            <span>{b.name}</span>
+            <button className="x" title="Remove this background" onClick={() => remove(b.id)}>×</button>
+          </div>
+        ))}
+        {!CUSTOM_BG.length && <p className="muted small">None added yet.</p>}
+      </div>
+      <div className="bg-add">
+        <input placeholder="Name, e.g. Tokyo night" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
+        <input ref={fileRef} type="file" accept=".jpg,.jpeg,.png,.gif,.webp,image/*" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        <button className="primary" disabled={busy || !file || !name.trim()} onClick={add}>{busy ? "Adding…" : "Add"}</button>
+      </div>
+      {note && <p className="muted small">{note}</p>}
+    </div>
+  );
+}
+
+function SettingsView({ menuBg, setMenuBg, onDetailsMode, onBackgrounds }: { menuBg: string; setMenuBg: (b: string) => void; onDetailsMode: (m: string) => void; onBackgrounds: (list?: { id: string; name: string; url: string }[]) => void }) {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [check, setCheck] = useState<UpdateCheck | null>(null);
   const [checking, setChecking] = useState(false);
@@ -815,12 +930,14 @@ function SettingsView({ menuBg, setMenuBg, onDetailsMode }: { menuBg: string; se
           <label className="set-row">
             <span>Menu background</span>
             <select value={menuBg} onChange={(e) => setMenuBg(e.target.value)}>
-              {BACKGROUNDS.map(([k, label]) => <option key={k} value={k}>{k === "plain" ? "⬛ Plain (the moving glow only)" : label}</option>)}
+              {allBackgrounds().map(([k, label]) => <option key={k} value={k}>{k === "plain" ? "⬛ Plain (the moving glow only)" : label}</option>)}
             </select>
           </label>
           <div className="set-row"><span>Page backgrounds</span><span className="muted">picked at the top right of each page</span></div>
           <div className="set-row"><span>Chat text size</span><span className="muted">⌘ + bigger · ⌘ − smaller · ⌘ 0 reset</span></div>
         </div>
+        <BackgroundsCard onChange={onBackgrounds} />
+        <PetCard />
         <FleetSettingsCards onDetailsMode={onDetailsMode} />
       </div>
     </div>
@@ -936,9 +1053,16 @@ export default function App() {
   const setBg = (v: string) => pages.set(pageKey, v);
   const menu = useFloatingMenu();
   const [detailsMode, setDetailsMode] = useState("overlay"); // where ⓘ Details opens (fleet settings)
-  useEffect(() => {
-    api.fleetSettings().then((j) => setDetailsMode(j.details_mode ?? "overlay"), () => {});
+  const [, setBgTick] = useState(0); // your added backgrounds arrived or changed
+  const onBackgrounds = useCallback((list?: { id: string; name: string; url: string }[]) => {
+    setCustomBackgrounds(list).then(() => setBgTick((n) => n + 1));
   }, []);
+  useEffect(() => {
+    api.fleetSettings().then((j) => {
+      setDetailsMode(j.details_mode ?? "overlay");
+      onBackgrounds(j.custom_backgrounds);
+    }, () => {});
+  }, [onBackgrounds]);
   const [menuOut, setMenuOut] = useState(() => localStorage.getItem(MENU_OUT_KEY) === "1"); // the menu in its own window
   const [menuTick, setMenuTick] = useState(0); // the menu window (re)loaded: send it the data again
 
@@ -1234,10 +1358,10 @@ export default function App() {
         <MenuBody data={menuData} act={menuAct} />
       </aside>}
       <main className="main">
-        {bg[0] !== "plain" && view?.type !== "fleet" && <div key={bg[0]} className="backdrop" style={{ backgroundImage: `url('/rooms/${bg[0]}.jpg')` }} />}
+        {bg[0] !== "plain" && view?.type !== "fleet" && <div key={bg[0]} className="backdrop" style={{ backgroundImage: `url('${bgUrl(bg[0])}')` }} />}
         {view?.type !== "fleet" && (
           <select className="page-bg-pick" value={bg[0]} onChange={(e) => setBg(e.target.value)} title={`The background of ${pageKey === "chat" ? "the chats" : `the ${pageKey} page`} (each page keeps its own)`}>
-            {BACKGROUNDS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            {allBackgrounds().map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select>
         )}
         {active ? (
@@ -1259,7 +1383,7 @@ export default function App() {
         ) : view?.type === "showcase" ? (
           <ShowcaseView />
         ) : view?.type === "settings" ? (
-          <SettingsView menuBg={pages.map.menu} setMenuBg={(v) => pages.set("menu", v)} onDetailsMode={setDetailsMode} />
+          <SettingsView menuBg={pages.map.menu} setMenuBg={(v) => pages.set("menu", v)} onDetailsMode={setDetailsMode} onBackgrounds={onBackgrounds} />
         ) : cgActive ? (
           <ChatGptView
             key={cgActive.id}

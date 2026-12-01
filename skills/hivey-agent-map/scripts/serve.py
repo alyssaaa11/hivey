@@ -433,6 +433,67 @@ on run argv
 end run
 """
 ROOM_THEMES = ("grid", "space", "craft", "nature", "office", "newyork", "sea", "beach", "singularity", "deepspace")
+# Backgrounds you add (⚙ Settings in the hivey app): images or GIFs served with the fleet page, listed here.
+BG_LIST = STATE / "backgrounds.json"
+BG_DIR = REPORTS / "fleet" / "backgrounds"
+BG_EXTS = ("jpg", "jpeg", "png", "gif", "webp")
+BG_MAX = 25 * 1024 * 1024
+
+
+def custom_backgrounds() -> list[dict]:
+    """Your added backgrounds: [{"id", "name", "file"}] whose file is still there."""
+    try:
+        got = json.loads(BG_LIST.read_text())
+    except (OSError, ValueError):
+        return []
+    return [b for b in got if isinstance(b, dict) and re.fullmatch(r"c-[a-z0-9-]{1,40}", str(b.get("id", "")))
+            and (BG_DIR / str(b.get("file", ""))).is_file()] if isinstance(got, list) else []
+
+
+def backgrounds_public() -> list[dict]:
+    return [{"id": b["id"], "name": b.get("name") or b["id"], "url": f"backgrounds/{b['file']}"} for b in custom_backgrounds()]
+
+
+def valid_theme(v: str) -> bool:
+    return v in ROOM_THEMES or any(b["id"] == v for b in custom_backgrounds())
+
+
+def add_background(name: str, ext: str, data: str) -> tuple[bool, str]:
+    """Save an image or GIF (base64) as a new background named `name`."""
+    import base64
+    name, ext = " ".join(str(name).split())[:40], str(ext).lower().lstrip(".")
+    if not name or ext not in BG_EXTS:
+        return False, "a name and a jpg, png, gif or webp file"
+    try:
+        blob = base64.b64decode(data, validate=True)
+    except (ValueError, TypeError):
+        return False, "the file did not arrive whole"
+    if not blob or len(blob) > BG_MAX:
+        return False, "the file is empty or over 25 MB"
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:24] or "bg"
+    have = {b["id"] for b in custom_backgrounds()}
+    bid, n = f"c-{slug}", 2
+    while bid in have:
+        bid, n = f"c-{slug}-{n}", n + 1
+    BG_DIR.mkdir(parents=True, exist_ok=True)
+    (BG_DIR / f"{bid}.{ext}").write_bytes(blob)
+    BG_LIST.write_text(json.dumps(custom_backgrounds() + [{"id": bid, "name": name, "file": f"{bid}.{ext}"}]))
+    return True, bid
+
+
+def remove_background(bid: str, cur: dict) -> None:
+    """Delete one added background; views that used it go back to their default."""
+    keep = []
+    for b in custom_backgrounds():
+        if b["id"] == bid:
+            (BG_DIR / b["file"]).unlink(missing_ok=True)
+        else:
+            keep.append(b)
+    BG_LIST.write_text(json.dumps(keep))
+    for k in ("room_theme", "tasks_theme"):
+        if cur.get(k) == bid:
+            cur.pop(k)
+    cur["page_themes"] = {v: t for v, t in (cur.get("page_themes") or {}).items() if t != bid}
 SESSION_NAME = re.compile(r"^[\w.-]{1,64}$")
 
 
@@ -1042,7 +1103,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.answer(403, b'{"ok":false,"error":"only the agent map pages can do this"}')
         if self.path in ("/hv-fleet-refresh", "/hv-fleet-settings"):
             try:
-                length = min(int(self.headers.get("Content-Length") or 0), 262144)  # the dashboards list
+                length = min(int(self.headers.get("Content-Length") or 0), 40 * 1024 * 1024)  # an added background
                 req = json.loads(self.rfile.read(length) or b"{}")
                 req = req if isinstance(req, dict) else {}
             except ValueError:
@@ -1066,15 +1127,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if "spots" in req:  # where you pinned each card on the room's walls
                     cur["spots"] = clean_spots(req["spots"])
                 if "room_theme" in req:  # the fleet room's backdrop
-                    if str(req["room_theme"]) not in ROOM_THEMES:
+                    if not valid_theme(str(req["room_theme"])):
                         return self.answer(400, b'{"ok":false,"error":"room_theme: unknown theme"}')
                     cur["room_theme"] = str(req["room_theme"])
+                if isinstance(req.get("add_background"), dict):  # ⚙ Settings → Backgrounds → Add
+                    ab = req["add_background"]
+                    ok, msg = add_background(ab.get("name", ""), ab.get("ext", ""), ab.get("data", ""))
+                    if not ok:
+                        return self.answer(400, json.dumps({"ok": False, "error": msg}).encode())
+                if isinstance(req.get("remove_background"), str):
+                    remove_background(req["remove_background"], cur)
                 if isinstance(req.get("page_themes"), dict):  # Board, List, Dashboards: each view's own backdrop
                     themes = {str(k): str(v) for k, v in req["page_themes"].items()
-                              if str(k) in ("board", "list", "dash") and (str(v) in ROOM_THEMES or str(v) == "plain")}
+                              if str(k) in ("board", "list", "dash") and (valid_theme(str(v)) or str(v) == "plain")}
                     cur["page_themes"] = {**(cur.get("page_themes") or {}), **themes}
                 if "tasks_theme" in req:  # the 📋 Tasks room's own backdrop
-                    if str(req["tasks_theme"]) not in ROOM_THEMES:
+                    if not valid_theme(str(req["tasks_theme"])):
                         return self.answer(400, b'{"ok":false,"error":"tasks_theme: unknown theme"}')
                     cur["tasks_theme"] = str(req["tasks_theme"])
                 recolor = False
@@ -1130,6 +1198,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                                     "room_theme": cur.get("room_theme"),
                                                     "tasks_theme": cur.get("tasks_theme"),
                                                     "page_themes": cur.get("page_themes") or {},
+                                                    "custom_backgrounds": backgrounds_public(),
                                                     **term_settings(cur),
                                                     "dashboards": dashboards.public(dashboards.clean(cur.get("dashboards"))),
                                                     "dashboard_folders": dashboards.clean_folders(cur.get("dashboard_folders"),
@@ -1150,6 +1219,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                                 "room_theme": fleet_settings().get("room_theme"),
                                                 "tasks_theme": fleet_settings().get("tasks_theme"),
                                                 "page_themes": fleet_settings().get("page_themes") or {},
+                                                "custom_backgrounds": backgrounds_public(),
                                                 **term_settings(fleet_settings()),
                                                 "dashboards": dashboards_public(),
                                                 "dashboard_folders": dashboard_folders(),

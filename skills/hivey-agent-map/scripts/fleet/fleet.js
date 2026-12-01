@@ -678,6 +678,18 @@ const ROOM_THEMES = [['grid', '🟦 Grid', '56 189 248'], ['space', '🪐 Space'
   ['sea', '🌊 Sea', '251 146 60'], ['beach', '🏝 Beach', '45 212 191'], ['singularity', '🕳 Singularity', '251 146 60'],
   ['deepspace', '🌌 Deep space', '129 140 248']];
 // each view keeps its own backdrop: 🛸 Agents (room_theme) and 📋 Tasks (tasks_theme, the Agents one until you pick)
+// backgrounds you added (⚙ Settings in the hivey app): their picture's address, in every picker after the built-in ones
+let customBg = {};  // id → "backgrounds/<file>"
+const bgUrl = id => customBg[id] || `rooms/${id}.jpg`;
+function setCustomBackgrounds(list) {
+  const ids = (list || []).map(b => b.id).join(',');
+  if (ids === Object.keys(customBg).join(',')) return false;
+  for (let i = ROOM_THEMES.length - 1; i >= 0; i--) if (ROOM_THEMES[i][0].startsWith('c-')) ROOM_THEMES.splice(i, 1);
+  customBg = {};
+  for (const b of list || []) { customBg[b.id] = b.url; ROOM_THEMES.push([b.id, `🖼 ${b.name}`, '245 184 61']); }
+  $('#bgpick').innerHTML = '';  // rebuilt with them
+  return true;
+}
 const roomTheme = () => ROOM_THEMES.find(t => t[0] === (ui.view === 'tasks' ? ui.tasksTheme || ui.roomTheme : ui.roomTheme)) || ROOM_THEMES[0];
 function setRoomTheme(id) {
   const key = ui.view === 'tasks' ? 'tasks_theme' : 'room_theme';
@@ -712,7 +724,7 @@ function renderRoom() {
       <select data-theme class="vt rtheme" title="This view's backdrop (Agents and Tasks each keep their own)">${ROOM_THEMES.map(([k, label]) => `<option value="${k}"${roomTheme()[0] === k ? ' selected' : ''}>${label}</option>`).join('')}</select>
       <button data-voicetoggle class="vt ${ui.voice ? 'on' : ''}" title="Agents say what they want when you bring them to the middle (local voice)">${ui.voice ? '🔊 Voice on' : '🔇 Voice off'}</button></div>
     <div class="scene${pick ? ' has' : ''}${roomTheme()[0] !== 'grid' ? ' themed' : ''}" data-room="${roomTheme()[0]}" style="--acc:${roomTheme()[2]};--rx:${roomTilt.x + roomView.pitch}deg;--ry:${roomTilt.y + roomView.yaw}deg;--rz:${roomView.zoom}px;--rxn:${roomTilt.x + roomView.pitch};--ryn:${roomTilt.y + roomView.yaw};--rzn:${roomView.zoom}${pick ? `;--fc:${TONE_RGB[tone(pick)]}` : ''}">
-      ${roomTheme()[0] !== 'grid' ? `<div class="backdrop" style="background-image:url('rooms/${roomTheme()[0]}.jpg')"></div>` : ''}
+      ${roomTheme()[0] !== 'grid' ? `<div class="backdrop" style="background-image:url('${bgUrl(roomTheme()[0])}')"></div>` : ''}
       <div class="shell"><div class="ceiling"></div><div class="backwall"></div><div class="floor"></div></div>
       <div class="rig">
         <div class="wall left" data-wall="left">${left.map(cluster).join('')}</div>
@@ -1530,7 +1542,7 @@ function showPageBg() {
   pick.hidden = !on;
   const theme = on ? (ui.pageThemes || {})[ui.view] || 'plain' : 'plain';
   document.body.classList.toggle('page-themed', on && theme !== 'plain');
-  if (on && theme !== 'plain') $('#pagebg').style.backgroundImage = `url('rooms/${theme}.jpg')`;
+  if (on && theme !== 'plain') $('#pagebg').style.backgroundImage = `url('${bgUrl(theme)}')`;
   if (on) {
     if (!pick.options.length) pick.innerHTML = `<option value="plain">⬛ Plain</option>` + ROOM_THEMES.filter(t => t[0] !== 'grid').map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
     pick.value = theme;
@@ -2064,6 +2076,7 @@ post('/hv-fleet-refresh', { load: true }).then(j => {
   showTermMode(j);  // kept on the fleet server, so every window opens in it
   if (j.details_mode) { detailsMode = j.details_mode; dockDrawer(); }
   if (j.room_theme && j.room_theme !== ui.roomTheme) { ui.roomTheme = j.room_theme; save(); if (data && roomish()) renderRoom(); }
+  if (setCustomBackgrounds(j.custom_backgrounds) && data) { showPageBg(); if (roomish()) renderRoom(); }
   if (j.page_themes && JSON.stringify(j.page_themes) !== JSON.stringify(ui.pageThemes || {})) { ui.pageThemes = j.page_themes; save(); showPageBg(); }
   if (j.tasks_theme && j.tasks_theme !== ui.tasksTheme) { ui.tasksTheme = j.tasks_theme; save(); if (data && roomish()) renderRoom(); }
   if (j.spots && JSON.stringify(j.spots) !== JSON.stringify(ui.spots || {})) {  // cards pinned in another browser

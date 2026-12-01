@@ -81,6 +81,8 @@ export const api = {
   runUpdate: () => invoke<void>("run_update"),
   restartApp: () => invoke<void>("restart_app"),
   fleetSettings: (patch?: Partial<FleetSettings>) => invoke<FleetSettings & { error?: string }>("fleet_settings", { patch }),
+  petList: () => invoke<{ current: string | null; pets: { id: string; name: string; about: string }[] }>("pet_list"),
+  petUse: (id: string | null) => invoke<string>("pet_use", { id }),
   detailsWindow: (id: string) => invoke<void>("details_window", { id }),
   menuWindow: (open: boolean) => invoke<void>("menu_window", { open }),
 };
@@ -137,4 +139,8 @@ export interface FleetSettings {
   term_open: { agent: string; how: string };
   /** Each agent: its pinned profile and way to open ("" none), and what it uses now. */
   term_agents: { name: string; own: string; profile: string; open_own: string; open: string }[];
+  /** Backgrounds you added: write-only add/remove, then the list (urls relative to the fleet page). */
+  add_background: { name: string; ext: string; data: string };
+  remove_background: string;
+  custom_backgrounds: { id: string; name: string; url: string }[];
 }

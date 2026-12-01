@@ -1469,32 +1469,14 @@ fn skills_tab_toggles_online_search() {
     assert!(settings.skills_online);
 }
 
+/// hivey: the pet is chosen in the hivey app's settings now, so the menu has no pets item.
 #[test]
-fn global_menu_opens_settings_on_the_pets_tab() {
-    use super::super::global_menu::{global_menu_items, ClientGlobalMenuAction};
+fn global_menu_has_no_pets_item() {
+    use super::super::global_menu::global_menu_items;
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     state.set_snapshot(Box::new(snapshot()));
-    state.set_pane_surface(surface());
     let items = global_menu_items(state.snapshot.as_deref().expect("snapshot"));
-    let index = items
-        .iter()
-        .position(|(_, action)| *action == ClientGlobalMenuAction::Pets);
-    let Some(index) = index.filter(|_| super::super::settings::PETS_SUPPORTED) else {
-        assert!(index.is_none(), "pets only where pets run");
-        return;
-    };
-    // After herdr's own items, which keep their places
-    assert_eq!(index, items.len() - 1);
-    assert_eq!(items[index].0, "pets");
-    let mut outcome = ClientShellInput::default();
-    state.activate_global_menu_item(index, &mut outcome);
-    assert!(matches!(
-        state.overlay,
-        Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-            section: ClientSettingsSection::Pets,
-            ..
-        }))
-    ));
+    assert!(!items.iter().any(|(label, _)| *label == "pets"));
 }
 
 /// hivey: agent jobs live in the agent fleet page's Jobs tab, so the menu has no separate item.
@@ -1509,9 +1491,10 @@ fn global_menu_has_no_separate_agent_jobs_item() {
         .any(|(label, _)| *label == "agent jobs" || *label == "agent map"));
 }
 
-/// hivey: the menu's agent fleet item (fleet and jobs in one page) runs `hivey agent-map fleet` and closes the menu.
+/// hivey: the menu's app item opens the hivey desktop app (`hivey app`) and closes the menu; the
+/// agent fleet and self-improve live in the app, so the menu has no separate items for them.
 #[test]
-fn global_menu_opens_the_agent_fleet() {
+fn global_menu_opens_the_app() {
     use super::super::global_menu::{
         global_menu_items, ClientGlobalMenuAction, AGENT_MAP_SUPPORTED,
     };
@@ -1520,48 +1503,23 @@ fn global_menu_opens_the_agent_fleet() {
     state.set_pane_surface(surface());
     state.toggle_global_menu();
     let items = global_menu_items(state.snapshot.as_deref().expect("snapshot"));
+    assert!(!items
+        .iter()
+        .any(|(label, _)| *label == "agent fleet" || *label == "self-improve"));
     let index = items
         .iter()
-        .position(|(_, action)| *action == ClientGlobalMenuAction::AgentFleet);
+        .position(|(_, action)| *action == ClientGlobalMenuAction::App);
     let Some(index) = index.filter(|_| AGENT_MAP_SUPPORTED) else {
-        assert!(index.is_none(), "agent fleet only on macOS");
+        assert!(index.is_none(), "the app only on macOS");
         return;
     };
-    assert_eq!(items[index].0, "agent fleet");
+    assert_eq!(items[index].0, "app");
     let mut outcome = ClientShellInput::default();
     state.activate_global_menu_item(index, &mut outcome);
     assert!(state.overlay.is_none());
     assert!(outcome.actions.iter().any(|action| matches!(
         action,
-        ClientShellAction::RunHivey(args) if args == &["agent-map", "fleet"]
-    )));
-}
-
-/// hivey: the menu's self-improve item runs `hivey evolve open` and closes the menu.
-#[test]
-fn global_menu_opens_self_improve() {
-    use super::super::global_menu::{
-        global_menu_items, ClientGlobalMenuAction, AGENT_MAP_SUPPORTED,
-    };
-    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
-    state.set_snapshot(Box::new(snapshot()));
-    state.set_pane_surface(surface());
-    state.toggle_global_menu();
-    let items = global_menu_items(state.snapshot.as_deref().expect("snapshot"));
-    let index = items
-        .iter()
-        .position(|(_, action)| *action == ClientGlobalMenuAction::SelfImprove);
-    let Some(index) = index.filter(|_| AGENT_MAP_SUPPORTED) else {
-        assert!(index.is_none(), "self-improve only on macOS");
-        return;
-    };
-    assert_eq!(items[index].0, "self-improve");
-    let mut outcome = ClientShellInput::default();
-    state.activate_global_menu_item(index, &mut outcome);
-    assert!(state.overlay.is_none());
-    assert!(outcome.actions.iter().any(|action| matches!(
-        action,
-        ClientShellAction::RunHivey(args) if args == &["evolve", "open"]
+        ClientShellAction::RunHivey(args) if args == &["app"]
     )));
 }
 

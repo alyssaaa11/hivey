@@ -266,7 +266,7 @@ first, waves, `job.py check|merge|wait|finish`, one final PR for the user).
 hivey pet                         # chosen pet, running or not, the pets to choose from
 hivey pet use hivey-h|hivey-dot|hivey-prompt   # switch (built the first time, ~1 min)
 hivey pet off                     # no pet
-hivey pet choose                  # interactive picker (also ⌥P, and hivey menu → pets)
+hivey pet choose                  # interactive picker (also ⌥P, and the hivey app's ⚙ Settings → Pet)
 ```
 Clicking the pet opens a chat box: it sends `hivey msg send hivey/master "…"` (from `human`);
 the hivey agent's `hivey msg send human` reply appears in the pet's bubble, spoken.

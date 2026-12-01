@@ -10,7 +10,7 @@ usage: hivey pet [status]         your pet (running or not) and the pets to choo
                                   quits itself when the last hivey window closes)
        hivey pet list [--json]    the pets
   Pets: hivey-h (Hivey), hivey-dot (Hivey System), hivey-prompt (Hivey Prompt). Also in the pet's
-  right-click menu (Switch pet, Turn off pet), hivey settings → pets, and ⌥P.";
+  right-click menu (Switch pet, Turn off pet), the hivey app's Settings → Pet, hivey settings → pets, and ⌥P.";
 
 pub(in crate::cli) fn run(args: &[String]) -> std::io::Result<i32> {
     if args

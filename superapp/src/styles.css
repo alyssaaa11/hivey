@@ -442,3 +442,17 @@ body.resizing-chat iframe { pointer-events: none; }
 .page-bg-pick { position: absolute; top: 9px; right: 14px; z-index: 7; border-radius: 999px; padding: 4px 12px; font-size: 12.5px; cursor: pointer;
   background: rgba(14,18,28,.78); border: 1px solid rgba(var(--acc, 245 184 61) / .35); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
 .toolbar { padding-right: 170px; }
+
+/* ---------- ⚙ Settings → Backgrounds ---------- */
+.bg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; margin: 10px 0; }
+.bg-tile { position: relative; height: 84px; border-radius: 12px; background: #0b0d12 center/cover no-repeat; border: 1px solid var(--line); overflow: hidden; display: flex; align-items: flex-end; }
+.bg-tile span { width: 100%; padding: 14px 8px 5px; font-size: 12px; background: linear-gradient(transparent, rgba(0,0,0,.8)); }
+.bg-tile .x { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: rgba(0,0,0,.6); border: none; }
+.bg-add { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.bg-add input[type=text], .bg-add input:not([type]) { flex: 1; min-width: 160px; }
+
+/* ---------- ⚙ Settings → Pet ---------- */
+.pet-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 10px 0; }
+.pet { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px; border-radius: 14px; text-align: left; background: rgba(255,255,255,.04); }
+.pet .pet-icon { font-size: 26px; }
+.pet.on { border-color: rgb(var(--acc, 245 184 61)); box-shadow: 0 0 0 2px rgba(var(--acc, 245 184 61) / .25), 0 0 18px rgba(var(--acc, 245 184 61) / .25); }

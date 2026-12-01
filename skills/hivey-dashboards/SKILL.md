@@ -19,7 +19,7 @@ allowed-tools:
 
 # hivey dashboards
 
-The agent fleet page (hivey menu → agent fleet, or `hivey agent-map fleet`) has a **🖥 Dashboards** tab:
+The agent fleet page (the hivey app's Dashboards, or `hivey agent-map fleet`) has a **🖥 Dashboards** tab:
 the user's dashboards listed on the left with a live up/down dot, and the one they pick loaded in a frame
 on the right, logged in. The same list is edited from the page (**+ Add**, Edit, Remove) and from the
 shell, so this skill and the page always agree. Dashboards are grouped in **topic folders** (**+ Folder** on

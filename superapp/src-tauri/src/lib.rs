@@ -508,6 +508,10 @@ async fn fleet_settings(patch: Option<Value>) -> Result<Value, String> {
                 // one agent's own way to open its terminal ("" clears it)
                 "term_open" => v["agent"].as_str().is_some_and(plain) && v["how"].as_str().is_some(),
                 // one agent's own Terminal profile ("" clears it)
+                // a background you add: its name, file type and the file (base64, up to 25 MB)
+                "add_background" => v["name"].as_str().is_some_and(plain) && v["ext"].as_str().is_some_and(plain)
+                    && v["data"].as_str().is_some_and(|d| !d.is_empty() && d.len() <= 36 * 1024 * 1024),
+                "remove_background" => v.as_str().is_some_and(plain),
                 "term_profile" => v["agent"].as_str().is_some_and(plain) && v["profile"].as_str().is_some_and(|p| p.is_empty() || plain(p)),
                 _ => false,
             };
@@ -517,13 +521,50 @@ async fn fleet_settings(patch: Option<Value>) -> Result<Value, String> {
             body.insert(k, v);
         }
     }
+    // The body goes through a temp file: an added background is far too big for a command line.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join(format!("hivey-settings-{}-{n}.json", std::process::id()));
+    std::fs::write(&tmp, Value::Object(body).to_string()).map_err(|e| format!("could not write the request: {e}"))?;
     let mut c = cmd("curl");
-    c.args(["-s", "-m", "10", "-X", "POST", "-H", "Content-Type: application/json", "-H"])
+    c.args(["-s", "-m", "60", "-X", "POST", "-H", "Content-Type: application/json", "-H"])
         .arg(format!("Origin: {origin}"))
-        .args(["--data-binary", &Value::Object(body).to_string()])
+        .arg("--data-binary")
+        .arg(format!("@{}", tmp.display()))
         .arg(format!("{origin}/hv-fleet-settings"));
-    let o = run_cmd(c, Duration::from_secs(15)).await?;
+    let o = run_cmd(c, Duration::from_secs(70)).await;
+    let _ = std::fs::remove_file(&tmp);
+    let o = o?;
     serde_json::from_str(&o.stdout).map_err(|_| format!("the fleet server answered: {}", o.stdout.chars().take(200).collect::<String>()))
+}
+
+/// The desktop pets and the one in use (`hivey pet list --json`).
+#[tauri::command]
+async fn pet_list() -> Result<Value, String> {
+    let mut c = cmd("hivey");
+    c.args(["pet", "list", "--json"]);
+    let o = run_cmd(c, Duration::from_secs(20)).await?;
+    serde_json::from_str(&o.stdout).map_err(|_| format!("hivey pet list: {}", o.stderr.trim().chars().take(200).collect::<String>()))
+}
+
+/// Switches to a pet (`hivey pet use <id>`, built the first time: about a minute) or turns it off (no id).
+#[tauri::command]
+async fn pet_use(id: Option<String>) -> Result<String, String> {
+    let mut c = cmd("hivey");
+    match id.filter(|i| !i.is_empty()) {
+        Some(i) if i.len() <= 40 && i.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-') => {
+            c.args(["pet", "use", &i]);
+        }
+        Some(_) => return Err("bad pet id".into()),
+        None => {
+            c.args(["pet", "off"]);
+        }
+    }
+    let o = run_cmd(c, Duration::from_secs(300)).await?;
+    if o.code != 0 {
+        return Err(format!("{}{}", o.stdout, o.stderr).trim().chars().rev().take(300).collect::<Vec<_>>().into_iter().rev().collect());
+    }
+    Ok(o.stdout.trim().lines().last().unwrap_or("done").to_string())
 }
 
 /// Publishes superapp's chats to ~/.hivey/superapp/desks.json for the hivey fleet page, which shows them
@@ -885,7 +926,9 @@ pub fn run() {
             restart_app,
             menu_window,
             details_window,
-            fleet_settings
+            fleet_settings,
+            pet_list,
+            pet_use
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {
