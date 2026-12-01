@@ -788,6 +788,42 @@ def open_wiki_page(desk: dict, rel: str) -> tuple[bool, str]:
     return True, f"opened (not an Obsidian vault yet: in Obsidian, Open folder as vault → {wiki.get('short')})"
 
 
+# the unattended defaults hivey's swarm launch gives each CLI (src/swarm/adapter.rs default_args)
+NEW_SESSION_ARGS = {
+    "claude": "--chrome --dangerously-skip-permissions --model opus",
+    "codex": "--dangerously-bypass-approvals-and-sandbox --no-daemon",
+    "grok": "--always-approve",
+    "agy": "--dangerously-skip-permissions",
+}
+
+
+def new_session(exe: str, sock: str | None, desk: dict) -> tuple[bool, str]:
+    """＋ on an agent's card: one more session of that agent, fresh (no resume): a new tab in its space, in
+    its folder, running the same CLI. The fleet then shows it joined under the agent's card."""
+    kind = str(desk.get("cli_id") or "")
+    if kind not in NEW_SESSION_ARGS:
+        return False, f"a new {desk.get('cli') or kind} session can't be started from here; start it in hivey"
+    folder = os.path.expanduser(desk.get("folder") or "")
+    ws = desk.get("workspace") or ""
+    if not folder or not os.path.isdir(folder):
+        return False, "could not tell which folder it works in"
+    if not ws:
+        return False, "could not tell which space it is in"
+    base = str(desk.get("name") or "agent").split(" · ")[0]
+    p = hv(exe, sock, "tab", "create", "--workspace", ws, "--cwd", folder, "--label", f"{desk.get('emoji') or ''} {base}".strip(),
+           "--no-focus")
+    try:
+        pane = (json.loads(p.stdout or "{}").get("result", {}).get("root_pane") or {}).get("pane_id") or ""
+    except ValueError:
+        pane = ""
+    if p.returncode != 0 or not pane:
+        return False, (p.stderr or p.stdout).strip()[-200:] or "could not open a new tab in its space"
+    r = hv(exe, sock, "pane", "run", pane, f"{kind} {NEW_SESSION_ARGS[kind]}")
+    if r.returncode != 0:
+        return False, (r.stderr or r.stdout).strip()[-200:] or "could not start the agent in the new tab"
+    return True, f"started a fresh {base} session in a new tab of its space"
+
+
 def fleet_action(desk_id: str, action: str, session: str = "", path: str = "", text: str = "",
                  extra: dict | None = None) -> tuple[bool, str | dict]:
     if action == "session":
@@ -828,6 +864,8 @@ def fleet_action(desk_id: str, action: str, session: str = "", path: str = "", t
         if action in ("focus", "terminal"):
             return session_action(desk.get("hv_session") or "")
         return False, f"session {desk.get('hv_session')} is stopped; open it first"
+    if action == "new-session":
+        return new_session(exe, sock, desk)
     if action == "focus":
         if desk.get("hibernated"):  # hivey stopped it while idle: resume its conversation in its pane
             hv(exe, sock, "hibernate", "wake", pane, timeout=20)

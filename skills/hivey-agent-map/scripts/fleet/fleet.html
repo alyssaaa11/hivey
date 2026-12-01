@@ -426,6 +426,14 @@ td.j{max-width:420px}
 .stage .auto .arow{display:flex;gap:6px;margin-top:6px}.stage .auto .anote{margin-top:6px;font-size:11px;color:var(--muted)}
 .tile .autobadge{position:absolute;top:5px;left:6px;font-size:13px;filter:drop-shadow(0 0 6px rgba(167,139,250,.9));animation:autopulse 2.4s ease-in-out infinite}
 @keyframes autopulse{50%{transform:scale(1.18)}}
+/* ＋ on a card: a fresh session of that agent */
+.tile .newb{position:absolute;top:6px;right:6px;z-index:3;width:20px;height:20px;display:flex;align-items:center;justify-content:center;
+  border-radius:50%;font-size:15px;font-weight:800;line-height:1;color:rgb(var(--c));background:rgba(5,8,16,.55);
+  border:1px solid rgba(var(--c)/.55);opacity:.55;transition:opacity .15s,transform .15s,box-shadow .15s}
+.tile:hover .newb{opacity:1}
+.tile .newb:hover{transform:scale(1.2);box-shadow:0 0 12px rgba(var(--c)/.8)}
+.tile .newb.busy{opacity:1;animation:autopulse 1s ease-in-out infinite}
+.cluster>.tile .newb{top:16px}
 /* pinning a card: every wall cell shows, the one under the pointer lights up */
 .wall.pinning{padding-bottom:calc(var(--tile) + 30px)}
 .wall .cells{position:absolute;top:18px;left:18px;right:18px;display:grid;grid-template-columns:repeat(auto-fill,var(--tile));grid-auto-rows:calc((var(--tile) - 12px) / 2);gap:12px;z-index:5}

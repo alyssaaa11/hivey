@@ -463,8 +463,21 @@ function roomTile(a, sub = false, pin = '') {
   const t = tone(a);
   const label = sub ? (a.name.split(' · ').slice(1).join(' · ') || a.name) : a.name;
   return `<button class="tile ${t}${sub ? ' sub' : ''}${roomPick === a.id ? ' picked' : ''}"${pin} data-pick="${esc(a.id)}" title="${esc(a.name)}: ${esc(a.summary?.bubble || '')}">
-    ${a.auto && !sub ? `<span class="autobadge" title="Auto Mode: ${esc(autoLeft(a))} left">🤖</span>` : ''}<span class="ic">${esc(a.emoji)}</span><span class="nm">${esc(label)}</span>
+    ${a.auto && !sub ? `<span class="autobadge" title="Auto Mode: ${esc(autoLeft(a))} left">🤖</span>` : ''}${sub ? '' : newBtn(a)}<span class="ic">${esc(a.emoji)}</span><span class="nm">${esc(label)}</span>
     <span class="sl"><i></i>${sub ? '' : toneLabel(a)}</span></button>`;
+}
+// ＋ on a card: start one more session of that agent, fresh, in a new tab of its space (not for hivey app
+// chats or sessions outside hivey: there is no space to open it in)
+const newBtn = a => a.superapp || a.outside ? '' :
+  `<span class="newb" role="button" data-new="${esc(a.id)}" title="Start a fresh ${esc(baseName(a))} session (a new conversation in a new tab of its space)">+</span>`;
+async function newSession(a, el) {
+  if (el.classList.contains('busy')) return;
+  el.classList.add('busy');
+  toast(`Starting a fresh ${baseName(a)} session…`);
+  const j = await fleetCall(a, 'new-session');
+  toast(`${baseName(a)}: ${j.message}`);
+  el.classList.remove('busy');
+  if (j.ok) fetch('/hv-fleet-refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"quick":true}' }).then(() => setTimeout(poll, 2500)).catch(() => {});
 }
 // sessions of the same agent ("ceo", "ceo · session 2", …) stay together: one stack, the most
 // urgent on top and the others joined under it as small rows
@@ -807,6 +820,11 @@ function renderRoom() {
   room.querySelectorAll('[data-rtab]').forEach(b => b.onclick = () => { ui.roomTab = b.dataset.rtab; roomPick = null; save(); renderRoom(); });
   room.querySelectorAll('[data-days]').forEach(b => b.onclick = () => { taskDays = +b.dataset.days; lsSet('hv-fleet-task-days', String(taskDays)); renderRoom(); });
   room.querySelector('[data-auto]')?.addEventListener('click', () => { taskAuto = !taskAuto; lsSet('hv-fleet-task-auto', taskAuto ? '1' : '0'); renderRoom(); });
+  room.querySelectorAll('[data-new]').forEach(b => {
+    b.addEventListener('pointerdown', e => e.stopPropagation());  // not a card drag
+    b.addEventListener('dblclick', e => e.stopPropagation());
+    b.addEventListener('click', e => { e.stopPropagation(); const a = agents.find(x => x.id === b.dataset.new); if (a) newSession(a, b); });
+  });
   room.querySelectorAll('[data-pick]').forEach(b => {
     b.onclick = e => { e.stopPropagation(); if (cardDragged) { cardDragged = false; return; } roomPick = roomPick === b.dataset.pick ? null : b.dataset.pick; renderRoom(); };
     b.ondblclick = e => { e.stopPropagation(); const a = agents.find(x => x.id === b.dataset.pick); if (a) act(a, 'focus'); };
