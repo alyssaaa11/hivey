@@ -167,6 +167,11 @@ async function openSession(name, running) {
 function openInApp(a, details = false) {
   // a superapp chat (Claude Code or ChatGPT, from ~/.hivey/superapp/desks.json) opens as that chat
   if (EMBED && a.superapp) { window.parent.postMessage({ hivey: 'open-chat', kind: a.superapp.kind, chat: a.superapp.chat }, '*'); return true; }
+  // a Claude Code session in a plain terminal opens as a rich chat read from its session log
+  if (EMBED && a.outside && a.session && a.cli_id === 'claude' && !a.asleep) {
+    window.parent.postMessage({ hivey: 'open-outside', id: a.id, session: a.session, cwd: a.cwd, name: a.name, status: a.status, details }, '*');
+    return true;
+  }
   if (!EMBED || !a.pane || a.asleep || a.outside) return false;
   window.parent.postMessage({ hivey: 'open-agent', pane: a.pane, name: a.name, details }, '*');
   return true;

@@ -29,6 +29,8 @@ export interface AgentChat {
   swarm?: string;
   agentKey?: string;
   main: boolean;
+  /** A Claude Code session in a plain terminal, outside hivey: its log is shown, but nothing can be typed into it from here. */
+  outside?: boolean;
 }
 
 const strip = (s: string) => s.replace(/^[^\p{L}\p{N}]+\s*/u, "").trim();

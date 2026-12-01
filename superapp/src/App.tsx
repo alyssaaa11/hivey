@@ -57,7 +57,7 @@ function loadChats(): Record<string, ClaudeChat> {
 }
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-type View = { type: "claude"; id: string } | { type: "agent"; pane: string; name?: string; from?: string; details?: boolean } | { type: "chatgpt"; id: string } | { type: "showcase" } | { type: "settings" } | { type: "fleet"; v: string };
+type View = { type: "claude"; id: string } | { type: "agent"; pane: string; name?: string; from?: string; details?: boolean; outside?: AgentChat } | { type: "chatgpt"; id: string } | { type: "showcase" } | { type: "settings" } | { type: "fleet"; v: string };
 
 // ---------- composer ----------
 
@@ -228,7 +228,7 @@ function AgentView({ a, onBack, detailsMode, openDetails }: { a: AgentChat; onBa
         {onBack && <button className="link" onClick={onBack} title="Back to the agent map">← back</button>}
         <strong>{a.group} / {a.title}</strong>
         <span className={`badge ${a.status}`}>{a.status}</span>
-        <span className="muted small">{a.kind ?? "agent"} · {a.main ? "swarm agent" : "side chat"} · {a.cwd}</span>
+        <span className="muted small">{a.kind ?? "agent"} · {a.outside ? "outside hivey" : a.main ? "swarm agent" : "side chat"} · {a.cwd}</span>
         <AgentCommands a={a} onNote={setNote} />
         {detailsMode === "window" ? (
           <button className="details-toggle" onClick={() => api.detailsWindow(a.id).catch((err) => api.uiLog(`details window: ${err}`))} title="Its reports, last report, wiki and log, in their own window">ⓘ Details</button>
@@ -242,10 +242,14 @@ function AgentView({ a, onBack, detailsMode, openDetails }: { a: AgentChat; onBa
         <Conversation messages={chat.messages} label={a.title} />
         {note && <div className="muted small">{note}</div>}
       </div>
+      {a.outside ? (
+        <div className="muted small pad">It runs in a terminal outside hivey, so messages can't be sent from here: type in its terminal (🖥️ Terminal on its card).</div>
+      ) : (
       <Composer
         onSend={send}
         placeholder={a.swarm ? `Message ${a.swarm}/${a.agentKey} through the hivey bus (delivered when it's idle)…` : `Type into this chat's pane (${a.id}); Claude queues it if busy…`}
       />
+      )}
     </div>
     {detailsMode !== "window" && showDetails && <AgentDetails id={a.id} />}
     </div>
@@ -261,7 +265,7 @@ function AgentCommands({ a, onNote }: { a: AgentChat; onNote: (n: string | null)
     const t = setTimeout(() => setArmed(false), 4000);
     return () => clearTimeout(t);
   }, [armed]);
-  if (a.kind && a.kind !== "claude") return null; // the commands are Claude Code's
+  if ((a.kind && a.kind !== "claude") || a.outside) return null; // the commands are Claude Code's, typed into a hivey pane
   const busy = a.status === "working" || a.status === "blocked";
   const run = (cmd: string, done: string) =>
     api.paneSend(a.id, cmd).then(() => onNote(done), (e) => onNote(`${cmd} failed: ${e}`));
@@ -1276,6 +1280,12 @@ export default function App() {
         else if (d.kind === "claude") setView({ type: "claude", id: d.chat });
         return;
       }
+      // A Claude Code session outside hivey (a plain terminal tab): its rich chat from its session log.
+      if (d && d.hivey === "open-outside" && typeof d.id === "string" && typeof d.session === "string" && typeof d.cwd === "string") {
+        const outside: AgentChat = { id: d.id, group: "outside hivey", title: typeof d.name === "string" ? d.name : d.cwd, cwd: d.cwd, session: d.session, status: typeof d.status === "string" ? d.status : "idle", kind: "claude", queued: 0, main: false, outside: true };
+        setView((prev) => ({ type: "agent", pane: d.id, name: outside.title, details: d.details === true, outside, from: prev?.type === "fleet" ? prev.v : prev?.type === "agent" ? prev.from : undefined }));
+        return;
+      }
       if (!d || d.hivey !== "open-agent" || typeof d.pane !== "string" || !d.pane) return;
       const name = typeof d.name === "string" ? d.name : undefined;
       // Remember the fleet view it came from: it stays lit in the menu and "← back" returns to it.
@@ -1416,7 +1426,7 @@ export default function App() {
   const cgFirst = Object.values(cgChats).filter((c) => c.busy).sort((a, b) => (a.since ?? 0) - (b.since ?? 0))[0]?.id;
   const active = view?.type === "claude" ? chats[view.id] : undefined;
   const chatsOfAgents = agentChats(panes, swarms);
-  const activeAgent = view?.type === "agent" ? chatsOfAgents.find((a) => a.id === view.pane) : undefined;
+  const activeAgent = view?.type === "agent" ? view.outside ?? chatsOfAgents.find((a) => a.id === view.pane) : undefined;
   // Details in its own window: when it is open, it follows the agent whose chat you open (opening a chat never opens it).
   const activeAgentId = activeAgent?.id;
   useEffect(() => {

@@ -305,6 +305,11 @@ async fn hivey_send(swarm: String, agent: String, text: String, urgent: bool) ->
 /// New lines of an agent's Claude Code session log (its newest `*.jsonl`).
 #[tauri::command]
 fn agent_transcript(root: String, session: Option<String>, file: Option<String>, offset: u64) -> Result<transcript::Chunk, String> {
+    // The fleet shows folders as ~/…; Claude Code names its log folder after the full path.
+    let root = match root.strip_prefix("~/") {
+        Some(rest) => home_dir().join(rest).to_string_lossy().into_owned(),
+        None => root,
+    };
     let dir = home_dir().join(".claude").join("projects").join(transcript::project_dir_name(&root));
     // A session id is a uuid; anything else falls back to the folder's newest log.
     let session = session.filter(|s| !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
