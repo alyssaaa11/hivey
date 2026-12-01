@@ -101,6 +101,7 @@ Registered in `~/.claude/settings.json` (Codex: `~/.codex/hooks.json`).
 | Setting | What it does | Status |
 |---|---|---|
 | `"advisorModel": "fable"` in `~/.claude/settings.json` | turns on Claude Code's advisor (a stronger reviewer model) in every Claude Code session. Set once per computer by install/update (`~/.hivey/advisor.json` records it); a value already there is kept, and removing the key turns it off for good | now |
+| `~/.claude/rules/hivey-rich-chat.md` | a rule every Claude Code agent and chat loads: answers shaped for the hivey app's rich chat (labelled items as cards, numbered options and quoted replies as one-click answer buttons, yes / no questions, the DONE line last). Kept current by install/update; delete its first line to keep your own edits | now |
 
 Installing or updating replaces older hooks they cover (a damage-control folder,
 `secret_scan.py`, `agents_stop.py`): unregistered, files moved to `~/.hivey/old/`. The

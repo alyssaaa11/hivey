@@ -22,6 +22,7 @@ mod launch;
 mod migrate;
 mod pet;
 mod quiet;
+mod rules;
 mod safety;
 mod session;
 mod skill;

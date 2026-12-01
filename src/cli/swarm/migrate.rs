@@ -74,6 +74,10 @@ pub(super) fn leftovers(home: &Path, dry: bool) -> std::io::Result<()> {
     for line in super::safety::apply(home, dry)? {
         println!("{line}");
     }
+    // hivey's Claude Code rules (~/.claude/rules/hivey-*.md), loaded by every agent and chat.
+    for line in super::rules::apply(home, dry)? {
+        println!("{line}");
+    }
     // Claude Code's advisor on by default (advisorModel: fable), once per computer.
     for line in super::advisor::apply(home, dry)? {
         println!("{line}");
