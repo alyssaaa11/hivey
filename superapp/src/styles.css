@@ -261,6 +261,7 @@ body.dragging { cursor: grabbing; }
 .cti-cover:hover .cti-hint { opacity: 1; }
 .frame.full .cti { height: 100%; }
 .menu-hint { padding: 0 8px 4px; font-size: 11.5px; }
+.head-pills { display: flex; gap: 6px; }
 .new-chat { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 2px 4px 8px; }
 .new-chat button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 6px; border-radius: 10px; background: var(--panel2); font-size: 12.5px; }
 .new-chat button span { font-size: 18px; }
@@ -472,6 +473,7 @@ body.resizing-chat iframe { pointer-events: none; }
 /* ← Back in an agent's chat: a clear button, not a faint link */
 .back-btn { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 700; padding: 6px 14px; border-radius: 999px; background: var(--accent); color: #1a1405; border: none; box-shadow: 0 2px 10px rgba(0,0,0,.35); flex: none; }
 .back-btn:hover { filter: brightness(1.08); }
+.back-btn.floating { position: absolute; top: 10px; left: 12px; z-index: 2; }
 /* Easier reading in the rich chat (Markdown.tsx remarkCards): "**Label:** text" lists as cards, "**Why:**" as a
    section heading, "DONE: …" as a status chip; one-click answers under the last message (MessageView QuickReplies). */
 .md ul.card-list, .md ol.card-list { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 10px; }

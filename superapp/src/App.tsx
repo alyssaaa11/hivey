@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import DOMPurify from "dompurify";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow, PhysicalPosition } from "@tauri-apps/api/window";
@@ -58,6 +58,14 @@ function loadChats(): Record<string, ClaudeChat> {
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 type View = { type: "claude"; id: string } | { type: "agent"; pane: string; name?: string; from?: string; details?: boolean; outside?: AgentChat } | { type: "chatgpt"; id: string } | { type: "showcase" } | { type: "settings" } | { type: "fleet"; v: string };
+
+/** Going back to the page open before this one (each page's ← Back pill, ⌘← or ⌘[). */
+const BackCtx = createContext<(() => void) | null>(null);
+function BackButton({ floating }: { floating?: boolean }) {
+  const back = useContext(BackCtx);
+  if (!back) return null;
+  return <button className={`back-btn${floating ? " floating" : ""}`} onClick={back} title="Back to the page open before (⌘←)">← Back</button>;
+}
 
 // ---------- composer ----------
 
@@ -121,6 +129,7 @@ function ClaudeView({ c, update, onSend, onStop }: {
   return (
     <div className="pane">
       <div className="toolbar">
+        <BackButton />
         <input className="title-input" value={c.title} onChange={(e) => update((x) => ({ ...x, title: e.target.value }))} />
         <label>folder <input value={c.settings.cwd} onChange={(e) => set("cwd", e.target.value)} disabled={!!c.chat.sessionId} title={c.chat.sessionId ? "fixed once the chat started" : ""} /></label>
         <label>model
@@ -182,7 +191,7 @@ function AgentDetails({ id }: { id: string }) {
   );
 }
 
-function AgentView({ a, onBack, detailsMode, openDetails }: { a: AgentChat; onBack?: () => void; detailsMode: string; openDetails?: boolean }) {
+function AgentView({ a, detailsMode, openDetails }: { a: AgentChat; detailsMode: string; openDetails?: boolean }) {
   const [showDetails, setShowDetails] = useState(!!openDetails); // only when asked for (ⓘ Details here or on its card)
   const [chat, setChat] = useState<Chat>({ messages: [] });
   const [note, setNote] = useState<string | null>(null);
@@ -214,23 +223,6 @@ function AgentView({ a, onBack, detailsMode, openDetails }: { a: AgentChat; onBa
     };
   }, [a.cwd, a.session]);
 
-  // ⌘← (or ⌘[) goes back to the page you came from. While you type in a box, ⌘← keeps moving the cursor
-  // to the line's start unless the box is empty.
-  useEffect(() => {
-    if (!onBack) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (!e.metaKey || e.shiftKey || e.altKey || e.ctrlKey) return;
-      if (e.key !== "ArrowLeft" && e.key !== "[") return;
-      const t = e.target as HTMLElement | null;
-      const typing = t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.isContentEditable);
-      if (typing && e.key === "ArrowLeft" && ((t as HTMLInputElement).value ?? t.textContent ?? "") !== "") return;
-      e.preventDefault();
-      onBack();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onBack]);
-
   const send = (t: string) => {
     const done = () => setNote(a.swarm ? null : "sent to the pane");
     const fail = (e: unknown) => setNote(`not sent: ${e}`);
@@ -242,7 +234,7 @@ function AgentView({ a, onBack, detailsMode, openDetails }: { a: AgentChat; onBa
     <div className="with-details">
     <div className="pane">
       <div className="toolbar">
-        {onBack && <button className="back-btn" onClick={onBack} title="Back to the page you came from (⌘←)">← Back</button>}
+        <BackButton />
         <strong>{a.group} / {a.title}</strong>
         <span className={`badge ${a.status}`}>{a.status}</span>
         <span className="muted small">{a.kind ?? "agent"} · {a.outside ? "outside hivey" : a.main ? "swarm agent" : "side chat"} · {a.cwd}</span>
@@ -440,6 +432,7 @@ function ChatGptView({ c, update, onSend, onReread, waiting }: { c: CgChat; upda
   return (
     <div className="pane">
       <div className="toolbar">
+        <BackButton />
         <input className="title-input" value={c.title} onChange={(e) => update((x) => ({ ...x, title: e.target.value }))} />
         <label>model <input placeholder="app default" value={c.model} disabled={c.started} onChange={(e) => update((x) => ({ ...x, model: e.target.value }))} /></label>
         <label>effort
@@ -500,11 +493,23 @@ const FLEET_VIEWS = [
   { v: "evolve", icon: "🔁", label: "Self-improve", hue: 300 },
 ];
 
+/** The left menu's entries you can hide in ⚙ Settings → Menu (Settings itself always stays). */
+const NAV_ITEMS = [...FLEET_VIEWS, { v: "showcase", icon: "✨", label: "Showcase", hue: 50 }];
+const NAV_HIDDEN_KEY = "superapp.navHidden.v1";
+const loadNavHidden = (): string[] => {
+  try {
+    const v = JSON.parse(localStorage.getItem(NAV_HIDDEN_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+};
+
 /** The hivey fleet page's views, as a compact section of the left menu. */
-function FleetSection({ active, onOpen }: { active?: string; onOpen: (v: string) => void }) {
+function FleetSection({ active, hidden, onOpen }: { active?: string; hidden: string[]; onOpen: (v: string) => void }) {
   return (
     <>
-      {FLEET_VIEWS.map((f) => (
+      {FLEET_VIEWS.filter((f) => !hidden.includes(f.v)).map((f) => (
         <div key={f.v} className={`item nav ${active === f.v ? "active" : ""}`} onClick={() => onOpen(f.v)} title={`hivey ${f.label}`} style={{ "--h": f.hue } as CSSProperties}>
           <span className="nav-icon">{f.icon}</span><span className="item-title">{f.label}</span>
         </div>
@@ -527,6 +532,7 @@ function FleetView({ v }: { v: string }) {
       {!base && !error && <div className="muted small pad">starting the hivey fleet page…</div>}
       {base && (
         <>
+          <BackButton floating />
           <iframe key={v} className="fleet-frame" src={`${base}?view=${v}&embed=1`} title={`hivey ${label}`} onLoad={() => api.uiLog(`fleet page loaded: ${v}`)} />
           <button className="fleet-open" title="Open this view in your browser" onClick={() => api.openExternal(`${base}?view=${v}`).catch(() => {})}>↗</button>
         </>
@@ -546,6 +552,7 @@ function ShowcaseView() {
   return (
     <div className="pane">
       <div className="toolbar">
+        <BackButton />
         <strong>✨ Showcase</strong>
         <span className="muted small">a sample chat with every kind of rich output · nothing here is sent anywhere</span>
       </div>
@@ -931,7 +938,7 @@ function BackgroundsCard({ menuBg, setMenuBg, onChange }: { menuBg: string; setM
   );
 }
 
-function SettingsView({ menuBg, setMenuBg, onDetailsMode, onBackgrounds }: { menuBg: string; setMenuBg: (b: string) => void; onDetailsMode: (m: string) => void; onBackgrounds: (list?: { id: string; name: string; url: string }[]) => void }) {
+function SettingsView({ menuBg, setMenuBg, onDetailsMode, onBackgrounds, navHidden, setNavHidden }: { menuBg: string; setMenuBg: (b: string) => void; onDetailsMode: (m: string) => void; onBackgrounds: (list?: { id: string; name: string; url: string }[]) => void; navHidden: string[]; setNavHidden: (h: string[]) => void }) {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [check, setCheck] = useState<UpdateCheck | null>(null);
   const [checking, setChecking] = useState(false);
@@ -982,7 +989,7 @@ function SettingsView({ menuBg, setMenuBg, onDetailsMode, onBackgrounds }: { men
 
   return (
     <div className="pane">
-      <div className="toolbar"><strong>⚙ Settings</strong></div>
+      <div className="toolbar"><BackButton /><strong>⚙ Settings</strong></div>
       <div className="scroll">
         <div className="settings-card">
           <h2>Version</h2>
@@ -1018,11 +1025,29 @@ function SettingsView({ menuBg, setMenuBg, onDetailsMode, onBackgrounds }: { men
           <h2>🎨 Look</h2>
           <div className="set-row"><span>Chat text size</span><span className="muted">⌘ + bigger · ⌘ − smaller · ⌘ 0 reset</span></div>
         </div>
+        <MenuItemsCard hidden={navHidden} setHidden={setNavHidden} />
         <ClaudeChatsCard />
         <BackgroundsCard menuBg={menuBg} setMenuBg={setMenuBg} onChange={onBackgrounds} />
         <PetCard />
         <FleetSettingsCards onDetailsMode={onDetailsMode} />
       </div>
+    </div>
+  );
+}
+
+/** ⚙ Settings → Menu: which entries the left menu shows (all by default; Settings always). */
+function MenuItemsCard({ hidden, setHidden }: { hidden: string[]; setHidden: (h: string[]) => void }) {
+  const toggle = (v: string, on: boolean) => setHidden(on ? hidden.filter((x) => x !== v) : [...hidden, v]);
+  return (
+    <div className="settings-card">
+      <h2>🧭 Menu</h2>
+      <p className="muted small">What the left menu shows. Settings is always there.</p>
+      {NAV_ITEMS.map((n) => (
+        <label key={n.v} className="set-row">
+          <span>{n.icon} {n.label}</span>
+          <input type="checkbox" checked={!hidden.includes(n.v)} onChange={(e) => toggle(n.v, e.target.checked)} />
+        </label>
+      ))}
     </div>
   );
 }
@@ -1063,10 +1088,12 @@ export interface MenuData {
   fleet?: string;
   bg: string;
   menuBg: string;
+  /** menu entries hidden in ⚙ Settings → Menu */
+  hidden?: string[];
 }
 export type MenuAction =
   | { type: "claude" | "chatgpt" | "remove-claude" | "remove-chatgpt"; id: string }
-  | { type: "new-claude" | "new-chatgpt" | "showcase" | "settings" | "dock" }
+  | { type: "new-claude" | "new-chatgpt" | "new-agent" | "showcase" | "settings" | "dock" }
   | { type: "fleet"; v: string }
   | { type: "bg"; bg: string };
 
@@ -1075,7 +1102,12 @@ function MenuBody({ data, act }: { data: MenuData; act: (a: MenuAction) => void 
   return (
     <>
       <div className="section">
-        <div className="section-head">Chats <button className="new-pill" onClick={() => setChoosing((x) => !x)}>{choosing ? "cancel" : "＋ New chat"}</button></div>
+        <div className="section-head">Chats
+          <span className="head-pills">
+            <button className="new-pill" onClick={() => { setChoosing(false); act({ type: "new-agent" }); }} title="Create a hivey agent: a chat asks what it is for, then builds and launches it">＋ New agent</button>
+            <button className="new-pill" onClick={() => setChoosing((x) => !x)}>{choosing ? "cancel" : "＋ New chat"}</button>
+          </span>
+        </div>
         {choosing && (
           <div className="new-chat">
             <button onClick={() => { setChoosing(false); act({ type: "new-claude" }); }}><span>✳️</span>Claude Code</button>
@@ -1103,10 +1135,12 @@ function MenuBody({ data, act }: { data: MenuData; act: (a: MenuAction) => void 
       </div>
       <div className="nav-rows">
         {/* one list, every entry an app icon and its name: the hivey views, then Showcase and Settings */}
-        <FleetSection active={data.fleet} onOpen={(v) => act({ type: "fleet", v })} />
-        <div className={`item nav ${data.view === "showcase" ? "active" : ""}`} onClick={() => act({ type: "showcase" })} style={{ "--h": 50 } as CSSProperties}>
-          <span className="nav-icon">✨</span><span className="item-title">Showcase</span>
-        </div>
+        <FleetSection active={data.fleet} hidden={data.hidden ?? []} onOpen={(v) => act({ type: "fleet", v })} />
+        {!data.hidden?.includes("showcase") && (
+          <div className={`item nav ${data.view === "showcase" ? "active" : ""}`} onClick={() => act({ type: "showcase" })} style={{ "--h": 50 } as CSSProperties}>
+            <span className="nav-icon">✨</span><span className="item-title">Showcase</span>
+          </div>
+        )}
         <div className={`item nav ${data.view === "settings" ? "active" : ""}`} onClick={() => act({ type: "settings" })} style={{ "--h": 215 } as CSSProperties}>
           <span className="nav-icon">⚙️</span><span className="item-title">Settings</span>
         </div>
@@ -1174,6 +1208,23 @@ export function MenuWindowApp() {
 export default function App() {
   const [chats, setChats] = useState<Record<string, ClaudeChat>>(loadChats);
   const [view, setView] = useState<View | null>(null);
+  // The pages opened before this one, for ← Back (⌘← / ⌘[). Going back doesn't add to it.
+  const history = useRef<View[]>([]);
+  const prevView = useRef<View | null>(null);
+  const goingBack = useRef(false);
+  const [historyLen, setHistoryLen] = useState(0);
+  useEffect(() => {
+    const p = prevView.current;
+    prevView.current = view;
+    if (goingBack.current) {
+      goingBack.current = false;
+      return;
+    }
+    if (p && JSON.stringify(p) !== JSON.stringify(view)) {
+      history.current = [...history.current.slice(-49), p];
+      setHistoryLen(history.current.length);
+    }
+  }, [view]);
   const [swarms, setSwarms] = useState<Swarm[]>([]);
   const [panes, setPanes] = useState<Pane[]>([]);
   const [hiveyError, setHiveyError] = useState<string | null>(null);
@@ -1195,6 +1246,8 @@ export default function App() {
       onBackgrounds(j.custom_backgrounds);
     }, () => {});
   }, [onBackgrounds]);
+  const [navHidden, setNavHidden] = useState(loadNavHidden); // ⚙ Settings → Menu
+  useEffect(() => localStorage.setItem(NAV_HIDDEN_KEY, JSON.stringify(navHidden)), [navHidden]);
   const [menuOut, setMenuOut] = useState(() => localStorage.getItem(MENU_OUT_KEY) === "1"); // the menu in its own window
   const [menuTick, setMenuTick] = useState(0); // the menu window (re)loaded: send it the data again
 
@@ -1316,6 +1369,15 @@ export default function App() {
   const newChat = () => {
     const id = newId();
     setChats((all) => ({ ...all, [id]: { id, title: "New chat", chat: { messages: [] }, settings: { ...DEFAULTS, cwd: defaultCwd(), permissionMode: defaultPerms() } } }));
+    setView({ type: "claude", id });
+  };
+
+  // ＋ New agent: a Claude chat that runs the agent creator; it asks what the agent is for, then builds
+  // and launches it (it shows up in Agents). The prompt waits in the queue and goes out at once.
+  const newAgent = () => {
+    const id = newId();
+    const prompt = "/hivey-agent-creator Create a new hivey agent. Start by asking me what the agent should do.";
+    setChats((all) => ({ ...all, [id]: { id, title: "🛸 New agent", chat: { messages: [] }, queued: [prompt], settings: { ...DEFAULTS, cwd: defaultCwd(), permissionMode: defaultPerms() } } }));
     setView({ type: "claude", id });
   };
 
@@ -1457,7 +1519,48 @@ export default function App() {
     fleet: view?.type === "fleet" ? view.v : view?.type === "agent" ? view.from : undefined,
     bg: bg[0],
     menuBg: pages.map.menu,
+    hidden: navHidden,
   };
+  // ← Back: the last page still there (a deleted chat is skipped); an agent chat opened from a fleet page
+  // with nothing before it goes back to that page.
+  const backTarget = (): { to: View; keep: number } | null => {
+    const h = history.current;
+    for (let i = h.length - 1; i >= 0; i--) {
+      const v = h[i];
+      if (v.type === "claude" && !chats[v.id]) continue;
+      if (v.type === "chatgpt" && !cgChats[v.id]) continue;
+      return { to: v, keep: i };
+    }
+    if (view?.type === "agent" && view.from) return { to: { type: "fleet", v: view.from }, keep: 0 };
+    return null;
+  };
+  const canBack = historyLen > 0 || (view?.type === "agent" && !!view.from);
+  const goBack = () => {
+    const t = backTarget();
+    history.current = history.current.slice(0, t?.keep ?? 0);
+    setHistoryLen(history.current.length);
+    if (!t) return;
+    goingBack.current = true;
+    setView(t.to);
+  };
+  const goBackRef = useRef(goBack);
+  goBackRef.current = goBack;
+  // ⌘← (or ⌘[) goes back. While you type in a box, ⌘← keeps moving the cursor to the line's start unless the box is empty.
+  useEffect(() => {
+    if (!canBack) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.shiftKey || e.altKey || e.ctrlKey) return;
+      if (e.key !== "ArrowLeft" && e.key !== "[") return;
+      const t = e.target as HTMLElement | null;
+      const typing = t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.isContentEditable);
+      if (typing && e.key === "ArrowLeft" && ((t as HTMLInputElement).value ?? t.textContent ?? "") !== "") return;
+      e.preventDefault();
+      goBackRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [canBack]);
+  const backCtx = useMemo(() => (canBack ? () => goBackRef.current() : null), [canBack]);
   const menuAct = (a: MenuAction) => {
     if (a.type === "claude") setView({ type: "claude", id: a.id });
     else if (a.type === "chatgpt") setView({ type: "chatgpt", id: a.id });
@@ -1465,6 +1568,7 @@ export default function App() {
     else if (a.type === "remove-chatgpt") removeCgChat(a.id);
     else if (a.type === "new-claude") newChat();
     else if (a.type === "new-chatgpt") newCgChat();
+    else if (a.type === "new-agent") newAgent();
     else if (a.type === "showcase") setView({ type: "showcase" });
     else if (a.type === "settings") setView({ type: "settings" });
     else if (a.type === "fleet") setView({ type: "fleet", v: a.v });
@@ -1512,6 +1616,7 @@ export default function App() {
         <MenuBody data={menuData} act={menuAct} />
       </aside>}
       <main className="main">
+        <BackCtx.Provider value={backCtx}>
         {bg[0] !== "plain" && view?.type !== "fleet" && <div key={bg[0]} className="backdrop" style={{ backgroundImage: `url('${bgUrl(bg[0])}')` }} />}
         {view?.type !== "fleet" && (
           <select className="page-bg-pick" value={bg[0]} onChange={(e) => setBg(e.target.value)} title={`The background of ${pageKey === "chat" ? "the chats" : `the ${pageKey} page`} (each page keeps its own)`}>
@@ -1527,7 +1632,7 @@ export default function App() {
             onStop={() => api.claudeStop(active.id)}
           />
         ) : activeAgent ? (
-          <AgentView key={activeAgent.id} a={activeAgent} detailsMode={detailsMode} openDetails={view?.type === "agent" && view.details} onBack={view?.type === "agent" && view.from ? () => setView({ type: "fleet", v: view.from! }) : undefined} />
+          <AgentView key={activeAgent.id} a={activeAgent} detailsMode={detailsMode} openDetails={view?.type === "agent" && view.details} />
         ) : view?.type === "agent" ? (
           <div className="pane">
             <div className="muted pad">{hiveyError ?? `Looking for ${view.name ?? "the agent"}'s chat… (it is not in hivey's pane list yet)`}</div>
@@ -1537,7 +1642,7 @@ export default function App() {
         ) : view?.type === "showcase" ? (
           <ShowcaseView />
         ) : view?.type === "settings" ? (
-          <SettingsView menuBg={pages.map.menu} setMenuBg={(v) => pages.set("menu", v)} onDetailsMode={setDetailsMode} onBackgrounds={onBackgrounds} />
+          <SettingsView menuBg={pages.map.menu} setMenuBg={(v) => pages.set("menu", v)} onDetailsMode={setDetailsMode} onBackgrounds={onBackgrounds} navHidden={navHidden} setNavHidden={setNavHidden} />
         ) : cgActive ? (
           <ChatGptView
             key={cgActive.id}
@@ -1555,6 +1660,7 @@ export default function App() {
             <button onClick={() => setView({ type: "showcase" })}>✨ See the showcase</button>
           </div>
         )}
+        </BackCtx.Provider>
       </main>
       <Lightbox />
     </div>
