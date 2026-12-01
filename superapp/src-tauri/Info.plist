@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Merged into the app's Info.plist by Tauri. Without it macOS silently refuses the fleet's
+       🖥️ Terminal and ↗ Open (AppleScript to Terminal/iTerm) instead of asking you once. -->
+  <key>NSAppleEventsUsageDescription</key>
+  <string>hivey opens your agents' terminals in Terminal or iTerm.</string>
+</dict>
+</plist>

@@ -66,6 +66,7 @@ import urllib.request
 from pathlib import Path
 
 STATE = Path.home() / ".hivey" / "agent-map"
+TERM_DIR = STATE / "terminals"  # .command files for terminal windows when AppleScript is blocked
 FLEET_SETTINGS = STATE / "fleet-settings.json"  # {"every": "minute" | ..., "ships": {"<session>": {"x", "z"}}}
 EVERY_MODES = ("minute", "5min", "15min", "1h", "reload")
 FULL_EVERY = {"minute": 300, "5min": 300, "15min": 900, "1h": 3600}  # seconds between full passes per mode
@@ -497,6 +498,30 @@ def remove_background(bid: str, cur: dict) -> None:
 SESSION_NAME = re.compile(r"^[\w.-]{1,64}$")
 
 
+def open_in_terminal(cmd: str, profile: list[str], what: str) -> bool:
+    """A new terminal window running cmd. AppleScript first (it can pick the window's ⚙ Terminal profile);
+    when macOS blocks that (Apple Events not allowed for the program that started this server, e.g. the hivey
+    app before you allow it), a .command file opened with `open -a Terminal`, which needs no permission."""
+    app = TERMINAL_APPS.get(os.environ.get("TERM_PROGRAM", ""), "Terminal")
+    script = OPEN_ITERM if app == "iTerm" else OPEN_TERMINAL
+    try:
+        p = subprocess.run(["osascript", "-e", script, cmd, *profile], capture_output=True, text=True, timeout=15)
+        if p.returncode == 0:
+            return True
+        print(f"terminal for {what}: osascript exit {p.returncode}: {p.stderr.strip()[-300:]}", file=sys.stderr, flush=True)
+    except (OSError, subprocess.SubprocessError) as err:
+        print(f"terminal for {what}: {err}", file=sys.stderr, flush=True)
+    try:
+        TERM_DIR.mkdir(parents=True, exist_ok=True)
+        f = TERM_DIR / (re.sub(r"[^A-Za-z0-9_-]+", "-", what)[:60] + ".command")
+        f.write_text(f"#!/bin/zsh\nclear\n{cmd}\n")
+        f.chmod(0o700)
+        return subprocess.run(["open", "-a", app, str(f)], capture_output=True, timeout=15).returncode == 0
+    except (OSError, subprocess.SubprocessError) as err:
+        print(f"terminal for {what}: open -a {app}: {err}", file=sys.stderr, flush=True)
+        return False
+
+
 def open_session_terminal(session: str | None) -> bool:
     """A new terminal window running hivey on this session (`hivey session attach` also starts a stopped one)."""
     exe = hivey_bin()
@@ -506,15 +531,7 @@ def open_session_terminal(session: str | None) -> bool:
         f"{shlex.quote(exe)} session attach {shlex.quote(session)}"
     # The window ends with hivey (when the session is stopped or you quit). Not `exec`: hivey would inherit the
     # helpers the shell's prompt started, never reap them, and Terminal would ask before closing the window.
-    cmd = f"{cmd}; exit"
-    app = TERMINAL_APPS.get(os.environ.get("TERM_PROGRAM", ""), "Terminal")
-    script = OPEN_ITERM if app == "iTerm" else OPEN_TERMINAL
-    try:
-        p = subprocess.run(["osascript", "-e", script, cmd, *profile_args(session or "default")], capture_output=True,
-                           text=True, timeout=15)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return p.returncode == 0
+    return open_in_terminal(f"{cmd}; exit", profile_args(session or "default"), f"session-{session or 'default'}")
 
 
 def open_agent_terminal(exe: str, session: str | None, pane: str, name: str = "") -> bool:
@@ -524,13 +541,7 @@ def open_agent_terminal(exe: str, session: str | None, pane: str, name: str = ""
         return False
     where = "" if not session or session == "default" else f" --session {shlex.quote(session)}"
     cmd = f"{shlex.quote(exe)}{where} agent attach {shlex.quote(pane)} --takeover; exit"  # not exec: see open_session_terminal
-    app = TERMINAL_APPS.get(os.environ.get("TERM_PROGRAM", ""), "Terminal")
-    script = OPEN_ITERM if app == "iTerm" else OPEN_TERMINAL
-    try:
-        p = subprocess.run(["osascript", "-e", script, cmd, *profile_args(name or pane)], capture_output=True, text=True, timeout=15)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return p.returncode == 0
+    return open_in_terminal(cmd, profile_args(name or pane), f"agent-{session or 'default'}-{pane}")
 
 
 def raise_terminal(session: str | None = None) -> str:
