@@ -173,6 +173,8 @@ async fn claude_send(
         "stream-json",
         "--verbose",
         "--include-partial-messages",
+        // Like a hivey agent (swarm/adapter.rs: --chrome --dangerously-skip-permissions --model opus).
+        "--chrome",
     ]);
     if let Some(s) = session_id.filter(|s| !s.is_empty()) {
         if !valid_session(&s) {
@@ -817,6 +819,9 @@ fn menu_window(app: AppHandle, open: bool) -> Result<(), String> {
         .always_on_top(true)
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
+        // While another app is active, the first click on the menu acts (macOS would only use it to
+        // bring hivey forward, and the chat or page clicked would not open).
+        .accept_first_mouse(true)
         .build()
         .map_err(|e| format!("could not open the menu window: {e}"))?;
     let saved = std::fs::read_to_string(menu_pos_file())
@@ -831,6 +836,39 @@ fn menu_window(app: AppHandle, open: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Brings the app's main window forward after a click in the popped-out menu. With Stage Manager on, the
+/// main window can sit in another stage, and focusing it does not move it into the menu's: hiding and
+/// showing the app first puts both windows in one stage.
+#[tauri::command]
+async fn raise_main(app: AppHandle) -> Result<(), String> {
+    let w = app.get_webview_window("main").ok_or("no main window")?;
+    #[cfg(target_os = "macos")]
+    if stage_manager_on() {
+        app.hide().map_err(|e| e.to_string())?;
+        // AppKit finishes hiding after the call returns: showing at once is lost and the app stays hidden.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        for _ in 0..10 {
+            app.show().map_err(|e| e.to_string())?;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if w.is_visible().unwrap_or(true) {
+                break;
+            }
+        }
+    }
+    let _ = w.unminimize();
+    w.show().map_err(|e| e.to_string())?;
+    w.set_focus().map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn stage_manager_on() -> bool {
+    std::process::Command::new("/usr/bin/defaults")
+        .args(["read", "com.apple.WindowManager", "GloballyEnabled"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
+        .unwrap_or(false)
 }
 
 /// Opens one agent's ⓘ Details (the fleet page's panel, kept current) in its own window, above the others
@@ -925,6 +963,7 @@ pub fn run() {
             run_update,
             restart_app,
             menu_window,
+            raise_main,
             details_window,
             fleet_settings,
             pet_list,

@@ -31,8 +31,19 @@ interface ClaudeChat {
   youFirstAt?: number;
   youSaid?: string;
   activeAt?: number;
+  /** Messages you sent while Claude was working: they go in, together, as the next message when the turn ends. */
+  queued?: string[];
 }
 const DEFAULTS: Settings = { cwd: "~", model: "opus", permissionMode: "default", rich: true };
+/** The folder new Claude chats start in (⚙ Settings → Claude chats): the hivey agent's folder unless changed. */
+const DEFAULT_CWD_KEY = "superapp.defaultCwd.v1";
+const DEFAULT_CWD = "~/.hivey/agent";
+const defaultCwd = () => localStorage.getItem(DEFAULT_CWD_KEY)?.trim() || DEFAULT_CWD;
+/** The permissions new Claude chats start with: "bypass all" like a hivey agent (--dangerously-skip-permissions),
+ *  since the app can't show Claude Code's approval prompts (in "ask" mode every such tool is denied). */
+const DEFAULT_PERMS_KEY = "superapp.defaultPerms.v1";
+const PERMISSION_MODES: [string, string][] = [["bypassPermissions", "bypass all (like a hivey agent)"], ["acceptEdits", "accept edits"], ["plan", "plan only"], ["default", "ask (deny in app)"]];
+const defaultPerms = () => { const v = localStorage.getItem(DEFAULT_PERMS_KEY) ?? ""; return PERMISSION_MODES.some(([k]) => k === v) ? v : "bypassPermissions"; };
 const STORE = "superapp.chats.v1";
 
 function loadChats(): Record<string, ClaudeChat> {
@@ -50,11 +61,11 @@ type View = { type: "claude"; id: string } | { type: "agent"; pane: string; name
 
 // ---------- composer ----------
 
-function Composer({ onSend, busy, onStop, placeholder }: { onSend: (t: string) => void; busy?: boolean; onStop?: () => void; placeholder: string }) {
+function Composer({ onSend, busy, onStop, placeholder, queueWhileBusy }: { onSend: (t: string) => void; busy?: boolean; onStop?: () => void; placeholder: string; queueWhileBusy?: boolean }) {
   const [text, setText] = useState("");
   const send = () => {
     const t = text.trim();
-    if (!t || busy) return;
+    if (!t || (busy && !queueWhileBusy)) return;
     onSend(t);
     setText("");
   };
@@ -72,7 +83,9 @@ function Composer({ onSend, busy, onStop, placeholder }: { onSend: (t: string) =
           }
         }}
       />
-      {busy && onStop ? (
+      {busy && queueWhileBusy && text.trim() ? (
+        <button className="primary" onClick={send} title="Sent when Claude finishes this turn">Queue</button>
+      ) : busy && onStop ? (
         <button className="primary stop" onClick={onStop}>Stop</button>
       ) : (
         <button className="primary" onClick={send} disabled={busy || !text.trim()}>Send</button>
@@ -119,10 +132,7 @@ function ClaudeView({ c, update, onSend, onStop }: {
         </label>
         <label>permissions
           <select value={c.settings.permissionMode} onChange={(e) => set("permissionMode", e.target.value)}>
-            <option value="default">ask (deny in app)</option>
-            <option value="acceptEdits">accept edits</option>
-            <option value="plan">plan only</option>
-            <option value="bypassPermissions">bypass all</option>
+            {PERMISSION_MODES.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select>
         </label>
         <label className="check"><input type="checkbox" checked={c.settings.rich} onChange={(e) => set("rich", e.target.checked)} /> rich</label>
@@ -139,7 +149,20 @@ function ClaudeView({ c, update, onSend, onStop }: {
         <Conversation messages={c.chat.messages} />
         {c.chat.error && <div className="error">{c.chat.error}</div>}
       </div>
-      <Composer onSend={onSend} busy={c.chat.busy} onStop={onStop} placeholder="Ask Claude…  (Enter to send, Shift+Enter for a new line)" />
+      {!!c.queued?.length && (
+        <div className="queued-list">
+          {c.queued.map((q, i) => (
+            <div key={i} className="msg user queued">
+              <div className="bubble"><Markdown text={q} /></div>
+              <div className="queued-note">
+                {c.chat.busy ? "queued · sent when Claude finishes" : "queued · goes with your next message"}
+                <button className="x" title="Don't send this" onClick={() => update((x) => ({ ...x, queued: (x.queued ?? []).filter((_, j) => j !== i) }))}>×</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <Composer onSend={onSend} busy={c.chat.busy} onStop={onStop} queueWhileBusy placeholder={c.chat.busy ? "Add a message: it goes in when Claude finishes this turn…" : "Ask Claude…  (Enter to send, Shift+Enter for a new line)"} />
     </div>
   );
 }
@@ -783,7 +806,7 @@ function PetCard() {
 }
 
 /** ⚙ Settings → Backgrounds: add your own images or GIFs with a name, or remove them. */
-function BackgroundsCard({ onChange }: { onChange: (list?: { id: string; name: string; url: string }[]) => void }) {
+function BackgroundsCard({ menuBg, setMenuBg, onChange }: { menuBg: string; setMenuBg: (b: string) => void; onChange: (list?: { id: string; name: string; url: string }[]) => void }) {
   const [name, setName] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -822,7 +845,15 @@ function BackgroundsCard({ onChange }: { onChange: (list?: { id: string; name: s
   return (
     <div className="settings-card">
       <h2>🖼 Backgrounds</h2>
-      <p className="muted small">Add your own images or animated GIFs. They join the built-in ones in every background picker: the pages, the menu, Agents, Tasks, Board, List and Dashboards.</p>
+      <label className="set-row">
+        <span>Menu background</span>
+        <select value={menuBg} onChange={(e) => setMenuBg(e.target.value)}>
+          {allBackgrounds().map(([k, label]) => <option key={k} value={k}>{k === "plain" ? "⬛ Plain (the moving glow only)" : label}</option>)}
+        </select>
+      </label>
+      <div className="set-row"><span>Page backgrounds</span><span className="muted">picked at the top right of each page</span></div>
+      <h3 className="bg-own">Add your own</h3>
+      <p className="muted small">Images or animated GIFs. They join the built-in ones in every background picker: the menu above and each page's (Agents, Tasks, Board, List, Dashboards and the chats).</p>
       <div className="bg-grid">
         {CUSTOM_BG.map((b) => (
           <div key={b.id} className="bg-tile" style={{ backgroundImage: `url('${b.url}')` }}>
@@ -927,19 +958,39 @@ function SettingsView({ menuBg, setMenuBg, onDetailsMode, onBackgrounds }: { men
         </div>
         <div className="settings-card">
           <h2>🎨 Look</h2>
-          <label className="set-row">
-            <span>Menu background</span>
-            <select value={menuBg} onChange={(e) => setMenuBg(e.target.value)}>
-              {allBackgrounds().map(([k, label]) => <option key={k} value={k}>{k === "plain" ? "⬛ Plain (the moving glow only)" : label}</option>)}
-            </select>
-          </label>
-          <div className="set-row"><span>Page backgrounds</span><span className="muted">picked at the top right of each page</span></div>
           <div className="set-row"><span>Chat text size</span><span className="muted">⌘ + bigger · ⌘ − smaller · ⌘ 0 reset</span></div>
         </div>
-        <BackgroundsCard onChange={onBackgrounds} />
+        <ClaudeChatsCard />
+        <BackgroundsCard menuBg={menuBg} setMenuBg={setMenuBg} onChange={onBackgrounds} />
         <PetCard />
         <FleetSettingsCards onDetailsMode={onDetailsMode} />
       </div>
+    </div>
+  );
+}
+
+/** ⚙ Settings → Claude chats: the folder new Claude chats start in (each chat can still change it at the top). */
+function ClaudeChatsCard() {
+  const [cwd, setCwd] = useState(() => localStorage.getItem(DEFAULT_CWD_KEY) ?? DEFAULT_CWD);
+  const [perms, setPerms] = useState(defaultPerms);
+  const save = (v: string) => {
+    setCwd(v);
+    localStorage.setItem(DEFAULT_CWD_KEY, v.trim() || DEFAULT_CWD);
+  };
+  return (
+    <div className="settings-card">
+      <h2>✳️ Claude chats</h2>
+      <label className="set-row">
+        <span>Default folder for new chats</span>
+        <input value={cwd} spellCheck={false} placeholder={DEFAULT_CWD} onChange={(e) => save(e.target.value)} onBlur={() => !cwd.trim() && setCwd(DEFAULT_CWD)} />
+      </label>
+      <label className="set-row">
+        <span>Default permissions</span>
+        <select value={perms} onChange={(e) => { setPerms(e.target.value); localStorage.setItem(DEFAULT_PERMS_KEY, e.target.value); }}>
+          {PERMISSION_MODES.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+        </select>
+      </label>
+      <div className="set-row"><span className="muted small">New chats start like a hivey agent: in this folder, with these permissions and Claude in Chrome on. Each chat can change them at its top.</span></div>
     </div>
   );
 }
@@ -1177,19 +1228,26 @@ export default function App() {
 
   const newChat = () => {
     const id = newId();
-    setChats((all) => ({ ...all, [id]: { id, title: "New chat", chat: { messages: [] }, settings: { ...DEFAULTS } } }));
+    setChats((all) => ({ ...all, [id]: { id, title: "New chat", chat: { messages: [] }, settings: { ...DEFAULTS, cwd: defaultCwd(), permissionMode: defaultPerms() } } }));
     setView({ type: "claude", id });
   };
 
-  const sendClaude = (id: string, text: string) => {
+  const sendClaude = (id: string, typed: string) => {
     const c = chats[id];
     if (!c) return;
+    if (c.chat.busy) {  // Claude is working: keep it for the next message
+      setChats((all) => (all[id] ? { ...all, [id]: { ...all[id], queued: [...(all[id].queued ?? []), typed] } } : all));
+      return;
+    }
+    const text = [...(c.queued ?? []), typed].filter((t) => t.trim()).join("\n\n");
+    if (!text) return;
     setChats((all) => ({
       ...all,
       [id]: {
         ...c,
         title: c.chat.messages.length === 0 && c.title === "New chat" ? text.slice(0, 48) : c.title,
         chat: { ...c.chat, busy: true, error: undefined, messages: [...c.chat.messages, userMessage(text)] },
+        queued: [],
         youAt: Date.now(),
         youFirstAt: c.youFirstAt ?? Date.now(),
         youSaid: text,
@@ -1200,6 +1258,15 @@ export default function App() {
       .claudeSend({ chatId: id, prompt: text, sessionId: c.chat.sessionId, cwd: c.settings.cwd, model: c.settings.model, permissionMode: c.settings.permissionMode, rich: c.settings.rich })
       .catch((e) => setChats((all) => ({ ...all, [id]: { ...all[id], chat: { ...all[id].chat, busy: false, error: String(e) } } })));
   };
+
+  // A turn ended and messages were queued meanwhile: send them now as one message (not after Stop or an error).
+  const sendClaudeRef = useRef(sendClaude);
+  sendClaudeRef.current = sendClaude;
+  useEffect(() => {
+    for (const c of Object.values(chats)) {
+      if (!c.chat.busy && !c.chat.error && c.queued?.length) sendClaudeRef.current(c.id, "");
+    }
+  }, [chats]);
 
   const newCgChat = () => {
     const id = newId();
@@ -1268,6 +1335,7 @@ export default function App() {
   };
 
   const removeChat = (id: string) => {
+    if (chats[id]?.chat.busy) api.claudeStop(id).catch(() => {}); // a chat deleted mid-turn stops its claude run too
     setChats((all) => {
       const { [id]: _, ...rest } = all;
       return rest;
@@ -1329,8 +1397,7 @@ export default function App() {
         actRef.current(e.payload);
         // A click in the popped-out menu brings the app's window to the front (not for ⇲ dock).
         if (e.payload.type !== "dock") {
-          const w = getCurrentWindow();
-          w.unminimize().then(() => w.show()).then(() => w.setFocus()).catch((err) => api.uiLog(`raise app: ${err}`));
+          api.raiseMain().catch((err) => api.uiLog(`raise app: ${err}`)); // Stage Manager aware (lib.rs raise_main)
         }
       }),
       listen("menu-ready", () => setMenuTick((n) => n + 1)),

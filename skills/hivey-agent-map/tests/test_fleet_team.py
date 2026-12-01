@@ -27,4 +27,14 @@ check("untagged_lead_adopts_team", [(d["role"], len(d["team"])) for d in untagge
 check("untagged_lead_carries_member_sessions", sorted(untagged[0]["team_sessions"]), ["s-critic", "s-scout"])
 other = desks_for([agent("wB:p1", "wB", "s-solo"), agent("wC:p1", "wC", "s-lead")] + crew)
 check("team_joins_lead_in_its_own_workspace", {d["pane"]: len(d["team"]) for d in other}, {"wB:p1": 0, "wC:p1": 2})
+# A hivey app chat deleted while a long pass ran (it left desks.json) is dropped when the pass writes.
+import tempfile
+tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+json.dump({"pid": 1, "desks": [{"id": "superapp/claude/keep", "kind": "claude"}]}, tmp); tmp.close()
+f.SUPERAPP_DESKS = f.Path(tmp.name)
+got = f.drop_deleted_chats({"agents": [{"id": "superapp/claude/keep", "superapp": {}}, {"id": "superapp/chatgpt/gone", "superapp": {}}, {"id": "w1:p1"}]})
+check("deleted_app_chat_dropped_at_write", [d["id"] for d in got["agents"]], ["superapp/claude/keep", "w1:p1"])
+f.SUPERAPP_DESKS = f.Path(tmp.name + ".missing")
+got = f.drop_deleted_chats({"agents": [{"id": "superapp/claude/x", "superapp": {}}]})
+check("unreadable_desks_keeps_chats", [d["id"] for d in got["agents"]], ["superapp/claude/x"])
 sys.exit(0 if all(res) else 1)

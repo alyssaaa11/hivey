@@ -85,6 +85,7 @@ export const api = {
   petUse: (id: string | null) => invoke<string>("pet_use", { id }),
   detailsWindow: (id: string) => invoke<void>("details_window", { id }),
   menuWindow: (open: boolean) => invoke<void>("menu_window", { open }),
+  raiseMain: () => invoke<void>("raise_main"),
 };
 
 export interface AppInfo {

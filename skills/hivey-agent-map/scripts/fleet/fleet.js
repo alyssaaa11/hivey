@@ -22,6 +22,7 @@ const st = s => STATUS[s] || { label: s || '?', emoji: '•', color: '#64748b' }
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 let data = null, agents = [], selected = null;
+const deletedChats = new Set();  // hivey app chats deleted from their card on this page
 // settings saved before the rename (the page was the agent office) carry over
 const ui = JSON.parse(localStorage.getItem('hv-fleet-ship') || localStorage.getItem('hv-' + 'off' + 'ice-ship') || '{}');
 // the 3D spaceship view is switched off: its code stays, but no tab or key opens it
@@ -174,6 +175,8 @@ async function act(a, action) {
   if (action === 'focus' && openInApp(a)) return;
   if (action === 'delete-chat' && EMBED && a.superapp) {  // the hivey app deletes the chat; it then leaves these walls
     window.parent.postMessage({ hivey: 'delete-chat', kind: a.superapp.kind, chat: a.superapp.chat }, '*');
+    deletedChats.add(a.id);  // off the page at once, also if a refresh that started before shows it again
+    renderAll();
     toast(`${a.name}: deleted`);
     setTimeout(() => fetch('/hv-fleet-refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"quick":true}' }).then(() => setTimeout(poll, 1500)).catch(() => {}), 2500);
     return;
@@ -1554,7 +1557,7 @@ $('#bgpick').onchange = e => {
 };
 function renderAll() {
   if (!data) return;
-  agents = data.agents || [];
+  agents = (data.agents || []).filter(a => !deletedChats.has(a.id));
   if (DETAILS_ONLY) return renderDetailsOnly();
   showPageBg();
   renderHeader();

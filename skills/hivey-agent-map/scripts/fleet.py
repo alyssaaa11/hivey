@@ -1029,7 +1029,26 @@ def _run(hv: str, model: str, use_llm: bool, quick: bool = False) -> int:
     return 0
 
 
+def live_superapp_ids() -> set | None:
+    """The ids of the hivey app's chats in desks.json right now (None: unreadable, keep what was collected)."""
+    try:
+        rows = json.loads(SUPERAPP_DESKS.read_text())["desks"]
+        return {str(r.get("id")) for r in rows if isinstance(r, dict)}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def drop_deleted_chats(data: dict) -> dict:
+    """A long pass collects the desks first and writes a minute later: a hivey app chat deleted meanwhile
+    (it left desks.json) must not come back on the page."""
+    live = live_superapp_ids()
+    if live is not None:
+        data["agents"] = [d for d in data.get("agents", []) if d.get("superapp") is None or d.get("id") in live]
+    return data
+
+
 def write(data: dict) -> None:
+    data = drop_deleted_chats(data)
     OUT.mkdir(parents=True, exist_ok=True)
     assets = SCRIPTS / "fleet"  # the page and its modules (Three.js, post-processing, the ship)
     for src in assets.rglob("*"):
