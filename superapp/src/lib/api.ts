@@ -81,6 +81,7 @@ export const api = {
   runUpdate: () => invoke<void>("run_update"),
   restartApp: () => invoke<void>("restart_app"),
   fleetSettings: (patch?: Partial<FleetSettings>) => invoke<FleetSettings & { error?: string }>("fleet_settings", { patch }),
+  detailsWindow: (id: string) => invoke<void>("details_window", { id }),
   menuWindow: (open: boolean) => invoke<void>("menu_window", { open }),
 };
 
@@ -119,6 +120,8 @@ export function onClaude(
 
 /** The fleet page's ⚙ settings (kept by the fleet server, shared by every browser and the app). */
 export interface FleetSettings {
+  /** Where ⓘ Details opens: "overlay" over the page, "docked" beside it, "chat" beside the agent's chat. */
+  details_mode: string;
   every: string;
   track: string;
   space: string;

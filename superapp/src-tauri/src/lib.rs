@@ -504,7 +504,7 @@ async fn fleet_settings(patch: Option<Value>) -> Result<Value, String> {
     if let Some(Value::Object(m)) = patch {
         for (k, v) in m {
             let ok = match k.as_str() {
-                "every" | "track" | "space" | "room_theme" | "term_mode" | "term_open_mode" => v.as_str().is_some_and(plain),
+                "every" | "track" | "space" | "room_theme" | "term_mode" | "term_open_mode" | "details_mode" => v.as_str().is_some_and(plain),
                 // one agent's own way to open its terminal ("" clears it)
                 "term_open" => v["agent"].as_str().is_some_and(plain) && v["how"].as_str().is_some(),
                 // one agent's own Terminal profile ("" clears it)
@@ -792,9 +792,54 @@ fn menu_window(app: AppHandle, open: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Opens one agent's ⓘ Details (the fleet page's panel, kept current) in its own window, above the others
+/// and movable anywhere; when it is open already it switches to this agent.
+#[tauri::command]
+async fn details_window(app: AppHandle, id: String) -> Result<(), String> {
+    if id.is_empty() || id.len() > 200 || !id.chars().all(|c| c.is_ascii_alphanumeric() || ":/._- ".contains(c)) {
+        return Err("bad agent id".into());
+    }
+    let enc: String = id.chars().map(|c| match c { '/' => "%2F".to_string(), ' ' => "%20".to_string(), _ => c.to_string() }).collect();
+    let url: tauri::Url = format!("{}?details={enc}", fleet_url().await?).parse().map_err(|e| format!("bad url: {e}"))?;
+    if let Some(w) = app.get_webview_window("details") {
+        w.navigate(url).map_err(|e| e.to_string())?;
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let w = tauri::WebviewWindowBuilder::new(&app, "details", tauri::WebviewUrl::External(url))
+        .title("hivey · details")
+        .inner_size(470.0, 780.0)
+        .min_inner_size(300.0, 240.0)
+        .always_on_top(true)
+        .build()
+        .map_err(|e| format!("could not open the details window: {e}"))?;
+    restore_window(&w, &details_pos_file());
+    Ok(())
+}
+
+fn details_pos_file() -> PathBuf {
+    home_dir().join(".hivey/superapp/details-window.json")
+}
+
+/// Puts a window where (and as big as) it was last time.
+fn restore_window(w: &tauri::WebviewWindow, file: &std::path::Path) {
+    let Some(v) = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return };
+    if let (Some(x), Some(y)) = (v["x"].as_i64(), v["y"].as_i64()) {
+        let _ = w.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
+    }
+    if let (Some(wd), Some(ht)) = (v["w"].as_u64(), v["h"].as_u64()) {
+        let _ = w.set_size(tauri::PhysicalSize::new(wd as u32, ht as u32));
+    }
+}
+
 fn save_menu_window(w: &tauri::Window) {
+    let file = if w.label() == "details" { details_pos_file() } else { menu_pos_file() };
+    save_window(w, &file);
+}
+
+fn save_window(w: &tauri::Window, path: &std::path::Path) {
+    let path = path.to_path_buf();
     let (Ok(p), Ok(sz)) = (w.outer_position(), w.inner_size()) else { return };
-    let path = menu_pos_file();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -806,7 +851,7 @@ pub fn run() {
     let result = tauri::Builder::default()
         .manage(Running::default())
         .on_window_event(|w, ev| match (w.label(), ev) {
-            ("menu", tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) => save_menu_window(w),
+            ("menu" | "details", tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) => save_menu_window(w),
             // Closing the menu window puts the menu back in the app.
             ("menu", tauri::WindowEvent::Destroyed) => {
                 let _ = w.app_handle().emit_to("main", "menu-closed", ());
@@ -839,6 +884,7 @@ pub fn run() {
             run_update,
             restart_app,
             menu_window,
+            details_window,
             fleet_settings
         ])
         .run(tauri::generate_context!());

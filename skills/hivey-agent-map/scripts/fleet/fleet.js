@@ -31,11 +31,16 @@ ui.roomTab ||= 'running';
 let health = null, healthAt = 0;  // failing scheduled jobs (pollHealth)
 // ?embed=1: shown inside another app (superapp) that has its own menu: no header, the views get the height
 const EMBED = new URLSearchParams(location.search).get('embed') === '1' && window.parent !== window;
+// ?details=<agent id>: only that agent's ⓘ Details, kept current (the hivey app shows it beside the agent's chat)
+const DETAILS_ONLY = new URLSearchParams(location.search).get('details') || '';
+// where ⓘ Details opens (⚙ in the hivey app): "overlay" over the page, "docked" beside it, "chat" beside the
+// agent's chat, "window" its own window (both only inside the app; in a browser they dock)
+let detailsMode = 'overlay';
 if (EMBED) document.documentElement.classList.add('embed');
 { const v = new URLSearchParams(location.search).get('view'); if (VIEWS.includes(v)) ui.view = v; if (v) history.replaceState(null, '', location.pathname); }  // ?view=jobs from the menu or a jobs page
 ui.filter = null;  // a status filter lasts until reload: a reload always shows every agent
 if (ui.toon === undefined) ui.toon = false;
-const save = () => localStorage.setItem('hv-fleet-ship', JSON.stringify({ view: ui.view, roomTab: ui.roomTab, voice: ui.voice, toon: ui.toon, music: ui.music, ships: ui.ships, spots: ui.spots, roomTheme: ui.roomTheme, space: ui.space, track: ui.track }));
+const save = () => localStorage.setItem('hv-fleet-ship', JSON.stringify({ view: ui.view, roomTab: ui.roomTab, voice: ui.voice, toon: ui.toon, music: ui.music, ships: ui.ships, spots: ui.spots, roomTheme: ui.roomTheme, tasksTheme: ui.tasksTheme, pageThemes: ui.pageThemes, space: ui.space, track: ui.track }));
 // ship positions also live on the fleet server, so every browser opens the fleet where you left it
 const saveSpots = () => { save(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ spots: ui.spots || {} }) }).catch(() => {}); };
 const saveShips = () => { save(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ships: ui.ships || {} }) }).catch(() => {}); };
@@ -167,6 +172,12 @@ function openInApp(a) {
 }
 async function act(a, action) {
   if (action === 'focus' && openInApp(a)) return;
+  if (action === 'delete-chat' && EMBED && a.superapp) {  // the hivey app deletes the chat; it then leaves these walls
+    window.parent.postMessage({ hivey: 'delete-chat', kind: a.superapp.kind, chat: a.superapp.chat }, '*');
+    toast(`${a.name}: deleted`);
+    setTimeout(() => fetch('/hv-fleet-refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"quick":true}' }).then(() => setTimeout(poll, 1500)).catch(() => {}), 2500);
+    return;
+  }
   if (a.superapp) { toast(`${a.name} is a hivey app chat: open it in the hivey app`); return; }  // no hivey pane to act on
   if (action === 'focus' || action === 'compact') {
     warpPing();
@@ -195,7 +206,8 @@ function actionButtons(a) {
     ${a.cli_id === 'claude' && !a.superapp ? `<button data-act="compact" ${busy ? 'disabled title="Only when it is not working"' : 'title="Type /compact into it and press Enter"'}>🗜 Compact</button>
     <button data-act="clear" ${busy ? 'disabled title="Only when it is not working"' : 'title="Type /clear into it and press Enter (click twice)"'}>🧹 Clear</button>` : ''}
     ${a.claude_md?.over && !a.asleep ? `<button data-act="clean-claude-md" data-confirm="Click again: Opus rewrites it, then the agent restarts" title="Opus rewrites its CLAUDE.md to about 30k chars (rules, paths, checks and status kept; original backed up), then the agent exits and resumes its conversation in its terminal (click twice)">🧽 Clean CLAUDE.md</button>` : ''}
-    <button data-act="info" title="Everything about it">ⓘ Details</button></div>`;
+    <button data-act="info" title="Everything about it">ⓘ Details</button>
+    ${a.superapp && EMBED ? `<button data-act="delete-chat" data-confirm="Click again to delete this chat" title="Delete this chat from the hivey app, and from Agents and Tasks (click twice)">🗑 Delete</button>` : ''}</div>`;
 }
 function wireActions(root) {
   root.querySelectorAll('[data-id]').forEach(el => {
@@ -651,10 +663,13 @@ const ROOM_THEMES = [['grid', '🟦 Grid', '56 189 248'], ['space', '🪐 Space'
   ['nature', '🌲 Nature', '134 239 172'], ['office', '🏢 Office', '251 191 36'], ['newyork', '🗽 New York', '96 165 250'],
   ['sea', '🌊 Sea', '251 146 60'], ['beach', '🏝 Beach', '45 212 191'], ['singularity', '🕳 Singularity', '251 146 60'],
   ['deepspace', '🌌 Deep space', '129 140 248']];
-const roomTheme = () => ROOM_THEMES.find(t => t[0] === ui.roomTheme) || ROOM_THEMES[0];
+// each view keeps its own backdrop: 🛸 Agents (room_theme) and 📋 Tasks (tasks_theme, the Agents one until you pick)
+const roomTheme = () => ROOM_THEMES.find(t => t[0] === (ui.view === 'tasks' ? ui.tasksTheme || ui.roomTheme : ui.roomTheme)) || ROOM_THEMES[0];
 function setRoomTheme(id) {
-  ui.roomTheme = id; save();
-  fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ room_theme: id }) }).catch(() => {});
+  const key = ui.view === 'tasks' ? 'tasks_theme' : 'room_theme';
+  if (ui.view === 'tasks') ui.tasksTheme = id; else ui.roomTheme = id;
+  save();
+  fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [key]: id }) }).catch(() => {});
   renderRoom();
 }
 function renderRoom() {
@@ -680,7 +695,7 @@ function renderRoom() {
   room.innerHTML = `<div class="rtabs">${tasksMode ? taskTabs(tasks) : ROOM_TABS.map(([k, label, tip]) =>
       `<button data-rtab="${k}" class="${ui.roomTab === k ? 'on' : ''}" data-tip="${esc(tip)}">${label} <b>${counts[k]}</b></button>`).join('')}
       ${!tasksMode && Object.keys(ui.spots || {}).length ? '<button data-unpin class="vt" title="Forget where you dragged the cards: every card goes back to its automatic place">↺ Auto layout</button>' : ''}
-      <select data-theme class="vt rtheme" title="The room's backdrop">${ROOM_THEMES.map(([k, label]) => `<option value="${k}"${roomTheme()[0] === k ? ' selected' : ''}>${label}</option>`).join('')}</select>
+      <select data-theme class="vt rtheme" title="This view's backdrop (Agents and Tasks each keep their own)">${ROOM_THEMES.map(([k, label]) => `<option value="${k}"${roomTheme()[0] === k ? ' selected' : ''}>${label}</option>`).join('')}</select>
       <button data-voicetoggle class="vt ${ui.voice ? 'on' : ''}" title="Agents say what they want when you bring them to the middle (local voice)">${ui.voice ? '🔊 Voice on' : '🔇 Voice off'}</button></div>
     <div class="scene${pick ? ' has' : ''}${roomTheme()[0] !== 'grid' ? ' themed' : ''}" data-room="${roomTheme()[0]}" style="--acc:${roomTheme()[2]};--rx:${roomTilt.x + roomView.pitch}deg;--ry:${roomTilt.y + roomView.yaw}deg;--rz:${roomView.zoom}px;--rxn:${roomTilt.x + roomView.pitch};--ryn:${roomTilt.y + roomView.yaw};--rzn:${roomView.zoom}${pick ? `;--fc:${TONE_RGB[tone(pick)]}` : ''}">
       ${roomTheme()[0] !== 'grid' ? `<div class="backdrop" style="background-image:url('rooms/${roomTheme()[0]}.jpg')"></div>` : ''}
@@ -812,8 +827,19 @@ function wireRoomStage(el) {
 // ---------------------------------------------------------------- drawer
 // ⓘ Details opens the side panel; pressing it again for the same agent closes it
 function toggleDrawer(a) {
+  if (DETAILS_ONLY) return;
+  // beside the chat: the app opens the agent's chat with its details next to it (only agents that have one)
+  if (detailsMode === 'chat' && !a.superapp && openInApp(a)) return;
+  // its own window: the hivey app opens (or moves) a details window for this agent, anywhere on the screen
+  if (detailsMode === 'window' && EMBED) { window.parent.postMessage({ hivey: 'open-details', id: a.id }, '*'); return; }
   if ($('#drawer').classList.contains('open') && selected === a.id) return closeDrawer();
   openDrawer(a);
+}
+function dockDrawer() {  // docked: the views make room for the panel instead of lying under it
+  const on = !DETAILS_ONLY && detailsMode !== 'overlay' && $('#drawer').classList.contains('open');
+  if (document.body.classList.contains('dock-details') === on) return;
+  document.body.classList.toggle('dock-details', on);
+  window.dispatchEvent(new Event('resize'));
 }
 function openDrawer(a) {
   selected = a.id;
@@ -852,6 +878,7 @@ function openDrawer(a) {
     <pre>${esc(a.screen)}</pre>`;
   $('#drawer').classList.add('open');
   $('#drawer .x').onclick = closeDrawer;
+  dockDrawer();
   const el = $('#drawer');
   el.dataset.id = a.id;
   wireDrawer(a);
@@ -876,7 +903,19 @@ function wireDrawer(a) {
     armed(b, a, k);
   });
 }
-function closeDrawer() { $('#drawer').classList.remove('open'); selected = null; fleet.markSelected(); }
+function closeDrawer() { $('#drawer').classList.remove('open'); selected = null; fleet.markSelected(); dockDrawer(); }
+
+// ?details=<id>: the page is just this agent's details, redrawn at each update (keeping your scroll)
+function renderDetailsOnly() {
+  document.body.classList.add('details-only');
+  const a = agents.find(x => x.id === DETAILS_ONLY || x.pane === DETAILS_ONLY);
+  const el = $('#drawer');
+  if (!a) { el.classList.add('open'); el.innerHTML = '<div class="meta" style="padding:20px">No details for this agent yet (the fleet updates every few seconds).</div>'; return; }
+  if (el.contains(document.activeElement) && document.activeElement !== document.body) return;  // you are using a control
+  const top = el.scrollTop;
+  openDrawer(a);
+  el.scrollTop = top;
+}
 
 // ---------------------------------------------------------------- the 3D fleet
 const fleet = (() => {
@@ -1470,9 +1509,28 @@ const fleet = (() => {
 
 // ---------------------------------------------------------------- views, polling, keys
 let lastGenerated = null, refreshing = false;
+// Board, List and Dashboards each keep a backdrop of their own (the room pictures), picked top right
+const PAGE_BG_VIEWS = ['board', 'list', 'dash'];
+function showPageBg() {
+  const pick = $('#bgpick'), on = PAGE_BG_VIEWS.includes(ui.view) && !DETAILS_ONLY;
+  pick.hidden = !on;
+  const theme = on ? (ui.pageThemes || {})[ui.view] || 'plain' : 'plain';
+  document.body.classList.toggle('page-themed', on && theme !== 'plain');
+  if (on && theme !== 'plain') $('#pagebg').style.backgroundImage = `url('rooms/${theme}.jpg')`;
+  if (on) {
+    if (!pick.options.length) pick.innerHTML = `<option value="plain">⬛ Plain</option>` + ROOM_THEMES.filter(t => t[0] !== 'grid').map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
+    pick.value = theme;
+  }
+}
+$('#bgpick').onchange = e => {
+  ui.pageThemes = { ...(ui.pageThemes || {}), [ui.view]: e.target.value }; save(); showPageBg();
+  fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ page_themes: { [ui.view]: e.target.value } }) }).catch(() => {});
+};
 function renderAll() {
   if (!data) return;
   agents = data.agents || [];
+  if (DETAILS_ONLY) return renderDetailsOnly();
+  showPageBg();
   renderHeader();
   document.querySelectorAll('#views button').forEach(b => b.classList.toggle('on', b.dataset.v === ui.view));
   $('#fleet').style.display = ui.view === 'fleet' ? '' : 'none';
@@ -1990,7 +2048,10 @@ post('/hv-fleet-refresh', { load: true }).then(j => {
     if (JSON.stringify(server) !== JSON.stringify(local)) { ui.ships = server; save(); if (data) renderAll(); }
   } else if (Object.keys(local).length) saveShips();  // first time: hand this browser's positions to the server
   showTermMode(j);  // kept on the fleet server, so every window opens in it
+  if (j.details_mode) { detailsMode = j.details_mode; dockDrawer(); }
   if (j.room_theme && j.room_theme !== ui.roomTheme) { ui.roomTheme = j.room_theme; save(); if (data && roomish()) renderRoom(); }
+  if (j.page_themes && JSON.stringify(j.page_themes) !== JSON.stringify(ui.pageThemes || {})) { ui.pageThemes = j.page_themes; save(); showPageBg(); }
+  if (j.tasks_theme && j.tasks_theme !== ui.tasksTheme) { ui.tasksTheme = j.tasks_theme; save(); if (data && roomish()) renderRoom(); }
   if (j.spots && JSON.stringify(j.spots) !== JSON.stringify(ui.spots || {})) {  // cards pinned in another browser
     if (Object.keys(j.spots).length || !Object.keys(ui.spots || {}).length) { ui.spots = j.spots; save(); if (data && roomish()) renderRoom(); }
     else saveSpots();  // first time: hand this browser's pins to the server

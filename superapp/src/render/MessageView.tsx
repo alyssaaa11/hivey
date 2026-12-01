@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Block, Msg } from "../lib/claude";
 import { findMedia, type MediaRef } from "../lib/media";
 import { Markdown } from "./Markdown";
+import { fromYou, parseBus, type BusMessage } from "../lib/bus";
 import { ThumbStrip } from "./Media";
 
 type Tool = Extract<Block, { kind: "tool" }>;
@@ -126,6 +127,17 @@ function turns(messages: Msg[]): Msg[][] {
   return out;
 }
 
+/** A message another agent sent through the hivey bus: one muted line, the whole text on click. */
+function BusNote({ m }: { m: BusMessage }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <button className={`bus-note ${open ? "open" : ""}`} onClick={() => setOpen((x) => !x)} title={open ? "Show less" : "Show the whole message"}>
+      <span className="bus-from">📨 {m.urgent ? "⚡ " : ""}{m.from}{m.fyi ? " · FYI" : ""}</span>
+      <span className="bus-text">{open ? m.text : m.text.split("\n")[0]}</span>
+    </button>
+  );
+}
+
 export function Conversation({ messages, label }: { messages: Msg[]; label?: string }) {
   const seen = new Set<string>();
   const name = label ?? "Claude";
@@ -134,9 +146,22 @@ export function Conversation({ messages, label }: { messages: Msg[]; label?: str
       {turns(messages).map((t) => {
         const first = t[0];
         if (first.role === "user") {
+          const text = first.blocks.map((b) => (b.kind === "text" ? b.text : "")).join("\n\n");
+          const bus = parseBus(text);
+          if (!bus) {
+            return (
+              <div key={first.id} className="msg user">
+                <div className="bubble"><Markdown text={text} /></div>
+              </div>
+            );
+          }
+          // A hivey bus delivery: what you typed is your message; other agents' messages are small notes.
+          const mine = bus.filter(fromYou);
+          const others = bus.filter((m) => !fromYou(m));
           return (
-            <div key={first.id} className="msg user">
-              <div className="bubble"><Markdown text={first.blocks.map((b) => (b.kind === "text" ? b.text : "")).join("\n\n")} /></div>
+            <div key={first.id} className="msg user bus">
+              {others.map((m, i) => <BusNote key={i} m={m} />)}
+              {mine.length > 0 && <div className="bubble"><Markdown text={mine.map((m) => m.text).join("\n\n")} /></div>}
             </div>
           );
         }

@@ -350,7 +350,8 @@ def term_open_for(name: str) -> str:
 
 def term_settings(cur: dict) -> dict:
     """⚙ Terminal profiles for the pages: the mode, the installed profiles and each agent's profile."""
-    return {"term_mode": cur.get("term_mode") or "auto", "term_profiles_list": term_profiles(),
+    return {"details_mode": cur.get("details_mode") if cur.get("details_mode") in ("docked", "chat", "window") else "overlay",
+            "term_mode": cur.get("term_mode") or "auto", "term_profiles_list": term_profiles(),
             "term_open_mode": "hivey" if cur.get("term_open_mode") == "hivey" else "attach",
             "term_agents": [{"name": n, "own": (cur.get("term_profiles") or {}).get(n, ""), "profile": term_profile_for(n) or "",
                              "open_own": (cur.get("term_open") or {}).get(n, ""), "open": term_open_for(n)}
@@ -1068,6 +1069,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     if str(req["room_theme"]) not in ROOM_THEMES:
                         return self.answer(400, b'{"ok":false,"error":"room_theme: unknown theme"}')
                     cur["room_theme"] = str(req["room_theme"])
+                if isinstance(req.get("page_themes"), dict):  # Board, List, Dashboards: each view's own backdrop
+                    themes = {str(k): str(v) for k, v in req["page_themes"].items()
+                              if str(k) in ("board", "list", "dash") and (str(v) in ROOM_THEMES or str(v) == "plain")}
+                    cur["page_themes"] = {**(cur.get("page_themes") or {}), **themes}
+                if "tasks_theme" in req:  # the 📋 Tasks room's own backdrop
+                    if str(req["tasks_theme"]) not in ROOM_THEMES:
+                        return self.answer(400, b'{"ok":false,"error":"tasks_theme: unknown theme"}')
+                    cur["tasks_theme"] = str(req["tasks_theme"])
                 recolor = False
                 if "term_mode" in req:  # ⚙ Terminal profiles: "auto" (each agent its own), "default" or a profile
                     mode = str(req["term_mode"])
@@ -1075,6 +1084,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                         return self.answer(400, b'{"ok":false,"error":"term_mode: auto, default or a Terminal profile"}')
                     recolor = recolor or cur.get("term_mode", "auto") != mode
                     cur["term_mode"] = mode
+                if "details_mode" in req:  # where ⓘ Details opens: over the page, docked beside it, beside the agent's chat, or its own window
+                    if req["details_mode"] not in ("overlay", "docked", "chat", "window"):
+                        return self.answer(400, b'{"ok":false,"error":"details_mode: overlay, docked, chat or window"}')
+                    cur["details_mode"] = req["details_mode"]
                 if "term_open_mode" in req:  # how 🖥️ Terminal opens, for every agent: "attach" or "hivey"
                     if req["term_open_mode"] not in ("attach", "hivey"):
                         return self.answer(400, b'{"ok":false,"error":"term_open_mode: attach or hivey"}')
@@ -1115,6 +1128,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                                     "ships": cur.get("ships", {}),
                                                     "spots": clean_spots(cur.get("spots")),
                                                     "room_theme": cur.get("room_theme"),
+                                                    "tasks_theme": cur.get("tasks_theme"),
+                                                    "page_themes": cur.get("page_themes") or {},
                                                     **term_settings(cur),
                                                     "dashboards": dashboards.public(dashboards.clean(cur.get("dashboards"))),
                                                     "dashboard_folders": dashboards.clean_folders(cur.get("dashboard_folders"),
@@ -1133,6 +1148,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                                 "ships": clean_ships(fleet_settings().get("ships")),
                                                 "spots": clean_spots(fleet_settings().get("spots")),
                                                 "room_theme": fleet_settings().get("room_theme"),
+                                                "tasks_theme": fleet_settings().get("tasks_theme"),
+                                                "page_themes": fleet_settings().get("page_themes") or {},
                                                 **term_settings(fleet_settings()),
                                                 "dashboards": dashboards_public(),
                                                 "dashboard_folders": dashboard_folders(),

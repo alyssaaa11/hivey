@@ -512,6 +512,22 @@ td.j{max-width:420px}
   .wall.left,.wall.right{transform:none;direction:ltr;max-height:none;justify-content:center}
   .center{order:-1;min-height:0;transform:none}.stage.empty{height:auto;padding:16px}
 }
+/* Board, List, Dashboards with a backdrop of their own (picked top right): a picture behind see-through panels */
+#pagebg{position:fixed;inset:0;z-index:-1;background:#05070d center/cover no-repeat;display:none}
+#pagebg:after{content:"";position:absolute;inset:0;background:linear-gradient(rgba(5,7,13,.45),rgba(5,7,13,.7))}
+body.page-themed{--bg:rgba(13,17,25,.62);--panel:rgba(21,27,39,.72);--panel2:rgba(27,35,50,.78);background:transparent}
+body.page-themed html,html:has(body.page-themed){background:#05070d}
+body.page-themed #pagebg{display:block}
+body.page-themed #board .col,body.page-themed table,body.page-themed #dash .dside{-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+#bgpick{position:fixed;top:10px;right:52px;z-index:44;background:rgba(21,27,39,.85);border:1px solid var(--line);color:var(--text);border-radius:999px;padding:5px 12px;font:inherit;font-size:13px;cursor:pointer}
+html:not(.embed) #bgpick{top:66px;right:18px}
+/* ⓘ Details docked: the views make room for the panel (no shadow over them) */
+body.dock-details main,body.dock-details header{margin-right:min(520px,100vw)}
+body.dock-details #drawer{box-shadow:none}
+/* ?details=<id>: only the details panel, filling the page (the hivey app shows it beside the agent's chat) */
+body.details-only header,body.details-only main,body.details-only #toast{display:none}
+body.details-only #drawer{position:static;width:auto;min-height:100vh;transform:none;box-shadow:none;border-left:0;transition:none}
+body.details-only #drawer .x,body.details-only #drawer [data-act="info"]{display:none}
 /* ?embed=1 (inside superapp, which has its own menu): no header, the views take its height too */
 .embed header{display:none}
 .embed #fleet{height:100vh}
@@ -601,6 +617,8 @@ td.j{max-width:420px}
 </main>
 <aside id="drawer"></aside>
 <div id="tip"></div>
+<div id="pagebg"></div>
+<select id="bgpick" class="vt rtheme" title="This view's backdrop (each view keeps its own)" hidden></select>
 <div id="toast"></div>
 <audio id="bgm" preload="auto"></audio>
 <script type="module" src="./fleet.js"></script>
