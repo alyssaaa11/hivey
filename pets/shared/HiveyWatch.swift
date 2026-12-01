@@ -271,7 +271,7 @@ func runHivey(_ args: [String]) -> Bool {
 
 /// The pet's click action, picked in its right-click menu (On click ▸) and kept per pet.
 enum PetClick: String, CaseIterable {
-    /// Bring up the agent fleet page: the Chrome tab already showing it, refreshed, or a new one
+    /// Bring up the agent fleet: the hivey desktop app (or, without it, the fleet page in Chrome)
     case fleet
     /// The chat box above the pet (`HiveyChat`)
     case chat

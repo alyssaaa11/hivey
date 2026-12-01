@@ -1135,6 +1135,13 @@ def open_page(model: str) -> int:
     if not fresh:
         serve.request_fleet_refresh(port)
     url = f"http://127.0.0.1:{port}/fleet/"
+    app = HOME / "Applications" / "hivey.app"
+    # The hivey desktop app shows the fleet (Agents, Tasks, Board…): it opens there, not in Chrome, so the
+    # pet's click and `hivey agent-map fleet` don't bring up the old browser page. HIVEY_FLEET_BROWSER=1: Chrome.
+    if sys.platform == "darwin" and app.is_dir() and not os.environ.get("HIVEY_FLEET_BROWSER") \
+            and subprocess.run(["open", "-a", str(app)], capture_output=True).returncode == 0:
+        print(f"agent fleet: opened in the hivey app ({url} also works in a browser)")
+        return 0
     how = show_in_browser(url)
     print(f"agent fleet: {url} ({how})")
     return 0
