@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import DOMPurify from "dompurify";
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWindow, PhysicalPosition } from "@tauri-apps/api/window";
 import { applyEvent, applyLines, userMessage, type Chat } from "./lib/claude";
 import { api, initHome, onClaude, onUpdate, type AppInfo, type FleetSettings, type Swarm, type UpdateCheck } from "./lib/api";
 import { findMedia } from "./lib/media";
@@ -1105,18 +1105,42 @@ export function MenuWindowApp() {
     };
   }, []);
   const act = (a: MenuAction) => emitTo("main", "menu-action", a).catch(() => {});
-  // The top strip and the title move the window (the window has no title bar of its own).
-  const drag = (e: React.MouseEvent) => {
+  // The top strip and the title move the window (the window has no title bar of its own). The window
+  // follows the pointer itself: macOS's own window drag (startDragging) silently did nothing here.
+  const drag = (e: React.PointerEvent) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
     e.preventDefault();
-    getCurrentWindow().startDragging().catch((err) => api.uiLog(`menu drag: ${err}`));
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    const win = getCurrentWindow();
+    const sx = e.screenX, sy = e.screenY;
+    let start: { x: number; y: number; k: number } | null = null;
+    let next: { x: number; y: number } | null = null;
+    let busy = false;
+    const flush = () => {
+      if (!start || !next || busy) return;
+      const p = new PhysicalPosition(Math.round(start.x + next.x * start.k), Math.round(start.y + next.y * start.k));
+      next = null;
+      busy = true;
+      win.setPosition(p).catch((err) => api.uiLog(`menu drag: ${err}`)).finally(() => { busy = false; flush(); });
+    };
+    Promise.all([win.outerPosition(), win.scaleFactor()]).then(([pos, k]) => { start = { x: pos.x, y: pos.y, k }; flush(); });
+    const move = (m: PointerEvent) => { next = { x: m.screenX - sx, y: m.screenY - sy }; flush(); };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
   };
   return (
     <div className="menu-window" style={{ "--acc": state?.acc ?? "245 184 61" } as CSSProperties}>
-      <div className="menu-drag" data-tauri-drag-region onMouseDown={drag} title="Drag to move the menu" />
+      <div className="menu-drag" onPointerDown={drag} title="Drag to move the menu" />
       <aside className="sidebar" style={menuBgStyle(state?.data.menuBg)}>
-        <div className="brand" data-tauri-drag-region onMouseDown={drag}>
-          <span className="logo" data-tauri-drag-region><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="9" fill="#9befc8" /><path d="M10 9h7v9h6V9h7v23h-7V22h-6v10h-7z" fill="#122319" /></svg></span><span className="brand-name" data-tauri-drag-region>hivey</span>
+        <div className="brand" onPointerDown={drag}>
+          <span className="logo"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="9" fill="#9befc8" /><path d="M10 9h7v9h6V9h7v23h-7V22h-6v10h-7z" fill="#122319" /></svg></span><span className="brand-name">hivey</span>
           <button className="fold" onClick={() => act({ type: "dock" })} title="Put the menu back inside the app">⇲</button>
         </div>
         {state ? <MenuBody data={state.data} act={act} /> : <div className="muted small pad">connecting to the hivey app…</div>}
