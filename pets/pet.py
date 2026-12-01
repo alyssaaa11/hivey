@@ -15,11 +15,13 @@ usage: pet.py [status]            the chosen pet, running or not, and the pets t
 
 Run through `hivey pet …` (which sets HIVEY_BIN). Each pet lives in pets/<id>/ (main.swift,
 build.sh) and shares pets/shared/HiveyWatch.swift; it is built into its folder and installed
-to ~/Applications. The choice is kept in ~/.hivey/pet.json ({"pet": "<id>"} or {"pet": null}).
+to ~/.hivey/pets (hidden: not a second "hivey" in Launchpad, and ~/Applications/Hivey.app would be
+the hivey app's own folder on a case-insensitive disk). The choice is kept in ~/.hivey/pet.json ({"pet": "<id>"} or {"pet": null}).
 """
 import json
 import os
 import platform
+import plistlib
 import shutil
 import signal
 import subprocess
@@ -48,7 +50,20 @@ def choice_path():
 
 
 def apps_dir():
-    return Path(os.environ.get("HIVEY_PETS_APPS", str(home() / "Applications")))
+    return Path(os.environ.get("HIVEY_PETS_APPS", str(home() / ".hivey" / "pets")))
+
+
+def remove_old_install(pet):
+    """Older versions installed pets into ~/Applications. Remove that copy, but only when it really is
+    this pet: ~/Applications/Hivey.app is also the hivey app (same folder, case-insensitive)."""
+    old = home() / "Applications" / PETS[pet]["app"]
+    try:
+        with open(old / "Contents" / "Info.plist", "rb") as f:
+            ident = plistlib.load(f).get("CFBundleIdentifier")
+    except (OSError, plistlib.InvalidFileException):
+        return
+    if ident == PETS[pet]["bundle"] and old.resolve() != installed_app(pet).resolve():
+        shutil.rmtree(old, ignore_errors=True)
 
 
 def launch_agent(pet):
@@ -125,6 +140,8 @@ def build(pet):
         shutil.rmtree(target)
     # ditto keeps the ad-hoc signature intact
     subprocess.run(["ditto", str(HERE / pet / PETS[pet]["app"]), str(target)], check=True)
+    # The build's own copy would show up as a second app in Launchpad and Spotlight.
+    shutil.rmtree(HERE / pet / PETS[pet]["app"], ignore_errors=True)
 
 
 def quit_pet(pet):
@@ -169,6 +186,8 @@ def use(pet):
     if pet not in PETS:
         raise SystemExit(f"no pet {pet!r}: choose one of {', '.join(ORDER)} (or: hivey pet off)")
     check_mac()
+    for each in ORDER:
+        remove_old_install(each)
     if outdated(pet):
         build(pet)
     for other in ORDER:

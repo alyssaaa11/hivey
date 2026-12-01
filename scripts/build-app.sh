@@ -55,6 +55,8 @@ mkdir -p "$(dirname "$DEST")"
 rm -rf "$DEST.new"
 ditto "$BUILT" "$DEST.new" && rm -rf "$DEST" && mv "$DEST.new" "$DEST" || {
   echo "  could not install the hivey app to $DEST"; exit 0; }
+# The build's own copy would show up as a second hivey in Launchpad and Spotlight; the next build makes it again.
+rm -rf "$BUILT"
 mkdir -p "$(dirname "$STATE")"
 echo "$TREE" >"$STATE"
 echo "  hivey app $VERSION installed in $((SECONDS - START))s: $DEST (restart it if it is open)"
