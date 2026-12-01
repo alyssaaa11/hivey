@@ -225,7 +225,7 @@ function AgentView({ a, onBack, detailsMode, openDetails }: { a: AgentChat; onBa
     <div className="with-details">
     <div className="pane">
       <div className="toolbar">
-        {onBack && <button className="link" onClick={onBack} title="Back to the agent map">← back</button>}
+        {onBack && <button className="back-btn" onClick={onBack} title="Back to the page you came from">← Back</button>}
         <strong>{a.group} / {a.title}</strong>
         <span className={`badge ${a.status}`}>{a.status}</span>
         <span className="muted small">{a.kind ?? "agent"} · {a.outside ? "outside hivey" : a.main ? "swarm agent" : "side chat"} · {a.cwd}</span>
