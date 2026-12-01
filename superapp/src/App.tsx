@@ -1019,6 +1019,11 @@ export default function App() {
     const onMessage = (e: MessageEvent) => {
       const d = e.data;
       if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(e.origin)) return;
+      // A link or dashboard the page wants in a new tab: your default browser (http/https only)
+      if (d && d.hivey === "open-url" && typeof d.url === "string" && /^https?:\/\//.test(d.url)) {
+        api.openExternal(d.url).catch((err) => api.uiLog(`open url: ${err}`));
+        return;
+      }
       // ⓘ Details in its own window (Settings → Details panel → its own window)
       if (d && d.hivey === "open-details" && typeof d.id === "string") {
         api.detailsWindow(d.id).catch((err) => api.uiLog(`details window: ${err}`));

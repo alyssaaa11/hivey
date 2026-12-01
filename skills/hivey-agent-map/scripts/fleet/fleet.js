@@ -280,7 +280,21 @@ function jobRows(a) {
       <button class="jlink" data-job="${esc(j.url)}" title="Open the job board: tasks, arrows and the agents working on them">📊 Board</button></div>`;
   }).join('');
 }
+// A new browser tab. Inside the hivey app the page is a frame whose window.open does nothing, so the app
+// opens it in your default browser.
+function openTab(url) {
+  if (EMBED) { window.parent.postMessage({ hivey: 'open-url', url: new URL(url, location.href).href }, '*'); return; }
+  window.open(url, '_blank', 'noopener');
+}
+if (EMBED) document.addEventListener('click', e => {  // links meant for a new tab, too
+  const l = e.target.closest?.('a[target="_blank"]');
+  if (l && /^https?:/.test(l.href)) { e.preventDefault(); openTab(l.href); }
+}, true);
 async function openJob(url) {
+  if (EMBED) {
+    try { await fetch('/hv-fleet-action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'job-board' }) }); } catch (e) { /* try the link anyway */ }
+    return openTab(url);
+  }
   const w = window.open('', '_blank');  // opened during the click so the browser doesn't block it
   try {
     const r = await fetch('/hv-fleet-action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'job-board' }) });
@@ -1691,7 +1705,7 @@ function buildDash() {
     if (!it) return;
     ui.dash = it.dataset.id; saveDashSel(); dashForm = null; dashArm = false; renderDash();
     const d = (dashes || []).find(x => x.id === it.dataset.id);
-    if (d && d.open === 'tab') window.open(dashOpenUrl(d), '_blank', 'noopener');
+    if (d && d.open === 'tab') openTab(dashOpenUrl(d));
   };
   dashBuilt = true;
   $('#dash').classList.toggle('fold', localStorage.getItem('hv-fleet-dash-fold') === '1');
@@ -1810,13 +1824,13 @@ function renderDash() {
   if ($('#dmove')) $('#dmove').onchange = e => moveDash(cur.id, e.target.value);
   $('#dmax').onclick = () => maxDash(!maxed);
   $('#dreload').onclick = () => { frame.dataset.src = ''; renderDash(); };
-  $('#dtab').onclick = () => window.open(dashOpenUrl(cur), '_blank', 'noopener');
+  $('#dtab').onclick = () => openTab(dashOpenUrl(cur));
   $('#dedit').onclick = () => { dashForm = { ...cur }; renderDash(); };
   $('#ddel').onclick = () => { if (!dashArm) { dashArm = true; renderDash(); return; } saveDash(list.filter(x => x.id !== cur.id), `Removed ${cur.name}`); };
   if (cur.open === 'tab') {  // set to open in a new tab: the click on the list opened it; no frame, no frame error
     msg.hidden = false;
     msg.innerHTML = `<div><b>${esc(cur.name)} opens in a new tab</b><br>Clicking it in the list opens it in a new browser tab. To show it here instead: Edit → Open: inside this page.<br><button id="dtab2">Open it again ↗</button></div>`;
-    $('#dtab2').onclick = () => window.open(dashOpenUrl(cur), '_blank', 'noopener');
+    $('#dtab2').onclick = () => openTab(dashOpenUrl(cur));
     frame.removeAttribute('src'); frame.dataset.src = '';
     return;
   }
@@ -1828,7 +1842,7 @@ function renderDash() {
       : /(^|\.)claude\.(ai|site)$/i.test(dashHost(cur.url))
       ? 'claude.ai artifacts can\'t be shown inside another page. Open it in a new tab instead.'
       : 'The site does not allow being shown inside other pages (X-Frame-Options or frame-ancestors).'}<br><span class="meta">Edit → Open: in a new tab, and clicking it opens it straight away.</span><br><button id="dtab2">Open in a new tab ↗</button></div>`;
-    $('#dtab2').onclick = () => window.open(dashOpenUrl(cur), '_blank', 'noopener');
+    $('#dtab2').onclick = () => openTab(dashOpenUrl(cur));
     frame.removeAttribute('src'); frame.dataset.src = '';
     return;
   }
