@@ -146,11 +146,26 @@ def desks(hv: str, hs: dict | None = None) -> list[dict]:
     agents = data.get("result", {}).get("agents", []) + sleepers(hv, hs)
     rooms = spaces(hv, sock)
     team: dict[str, list] = {}
+    team_ws: dict[str, str] = {}  # swarm → the workspace its members sit in
+    team_sessions: dict[str, list] = {}  # swarm → its members' conversation ids (not "outside hivey" sessions)
     for a in agents:
         tok = a.get("tokens") or {}
         if tok.get("swarm") and tok.get("role") not in (None, "master"):
             team.setdefault(tok["swarm"], []).append({"name": a.get("name") or tok.get("role"),
                                                       "role": tok.get("role"), "status": a.get("agent_status")})
+            team_ws.setdefault(tok["swarm"], a.get("workspace_id", ""))
+            if (a.get("agent_session") or {}).get("value"):
+                team_sessions.setdefault(tok["swarm"], []).append(a["agent_session"]["value"])
+    # A coordinator pane can lose its swarm/master tokens (e.g. after a session restore): its team then joins
+    # the first untagged agent in the members' workspace instead of vanishing from the page.
+    masters = {(a.get("tokens") or {}).get("swarm") for a in agents if (a.get("tokens") or {}).get("role") == "master"}
+    adopted: dict[str, str] = {}  # pane id → swarm it leads without the tokens
+    for sw, ws in team_ws.items():
+        if sw in masters:
+            continue
+        lead = next((a for a in agents if a.get("workspace_id") == ws and not (a.get("tokens") or {}).get("swarm")), None)
+        if lead and lead.get("pane_id") not in adopted:
+            adopted[lead["pane_id"]] = sw
     out, per_space = [], {}
     import automode
     auto_panes = automode.auto_panes() if hs.get("default") else set()
@@ -163,11 +178,12 @@ def desks(hv: str, hs: dict | None = None) -> list[dict]:
         ws = a.get("workspace_id", "")
         room = rooms.get(ws, {"label": ws, "emoji": "🐝", "name": ws, "about": ""})
         per_space[ws] = per_space.get(ws, 0) + 1
-        master = tok.get("role") == "master"
-        name = a.get("name") or tok.get("swarm") or room["name"]
+        swarm = tok.get("swarm") or adopted.get(a.get("pane_id"))
+        master = tok.get("role") == "master" or a.get("pane_id") in adopted
+        name = a.get("name") or swarm or room["name"]
         if not master:
             name = f"{room['name']} · session {per_space[ws]}"
-        members = team.get(tok.get("swarm"), []) if master else []
+        members = team.get(swarm, []) if master else []
         sess = a.get("agent_session") or {}
         title = re.sub(r"^\W+\s*", "", a.get("title") or "")
         out.append({
@@ -180,6 +196,7 @@ def desks(hv: str, hs: dict | None = None) -> list[dict]:
             "folder": a.get("foreground_cwd") or a.get("cwd"), "session": sess.get("value"),
             "model_hint": title.rsplit("·", 1)[-1].strip() if "·" in title else "",
             "team": members, "team_working": sum(1 for m in members if m["status"] == "working"),
+            "team_sessions": team_sessions.get(swarm, []) if master else [],
             "focused": bool(a.get("focused")), "queued": bool(tok.get("queued")),
             "hibernated": bool(a.get("hibernated")),
         })
@@ -839,8 +856,9 @@ def collect(hv: str, sessions: list[dict] | None = None) -> list[dict]:
     import automode
     people = [d for hs in (sessions or hv_sessions(hv))
               for d in (desks(hv, hs) if hs["running"] else asleep_desks(hs))]
-    people += outside_desks({d.get("session") for d in people})
-    people += superapp_desks({d.get("session") for d in people})
+    known = {d.get("session") for d in people} | {x for d in people for x in d.pop("team_sessions", [])}
+    people += outside_desks(known)
+    people += superapp_desks(known)
     with cf.ThreadPoolExecutor(max_workers=8) as pool:
         screens = list(pool.map(lambda d: d.get("screen", "") if d.get("asleep") or d.get("outside") else screen(hv, d["pane"], d.get("sock")), people))
     vaults = obsidian_vaults()
