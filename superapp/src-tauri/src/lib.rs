@@ -874,11 +874,15 @@ fn stage_manager_on() -> bool {
 /// Opens one agent's ⓘ Details (the fleet page's panel, kept current) in its own window, above the others
 /// and movable anywhere; when it is open already it switches to this agent.
 #[tauri::command]
-async fn details_window(app: AppHandle, id: String) -> Result<(), String> {
+async fn details_window(app: AppHandle, id: String, only_if_open: Option<bool>) -> Result<(), String> {
     if id.is_empty() || id.len() > 200 || !id.chars().all(|c| c.is_ascii_alphanumeric() || ":/._- ".contains(c)) {
         return Err("bad agent id".into());
     }
     let enc: String = id.chars().map(|c| match c { '/' => "%2F".to_string(), ' ' => "%20".to_string(), _ => c.to_string() }).collect();
+    // Opening an agent's chat only switches a Details window that is already open; ⓘ Details opens it.
+    if only_if_open.unwrap_or(false) && app.get_webview_window("details").is_none() {
+        return Ok(());
+    }
     let url: tauri::Url = format!("{}?details={enc}", fleet_url().await?).parse().map_err(|e| format!("bad url: {e}"))?;
     if let Some(w) = app.get_webview_window("details") {
         w.navigate(url).map_err(|e| e.to_string())?;

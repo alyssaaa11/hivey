@@ -164,11 +164,11 @@ async function openSession(name, running) {
   } catch (e) { toast('The fleet server is not answering: run `hivey agent-map fleet` again'); }
 }
 // Inside the superapp, an awake agent opens in the app's rich chat: no terminal, no floating console.
-function openInApp(a) {
+function openInApp(a, details = false) {
   // a superapp chat (Claude Code or ChatGPT, from ~/.hivey/superapp/desks.json) opens as that chat
   if (EMBED && a.superapp) { window.parent.postMessage({ hivey: 'open-chat', kind: a.superapp.kind, chat: a.superapp.chat }, '*'); return true; }
   if (!EMBED || !a.pane || a.asleep || a.outside) return false;
-  window.parent.postMessage({ hivey: 'open-agent', pane: a.pane, name: a.name }, '*');
+  window.parent.postMessage({ hivey: 'open-agent', pane: a.pane, name: a.name, details }, '*');
   return true;
 }
 async function act(a, action) {
@@ -858,7 +858,7 @@ function wireRoomStage(el) {
 function toggleDrawer(a) {
   if (DETAILS_ONLY) return;
   // beside the chat: the app opens the agent's chat with its details next to it (only agents that have one)
-  if (detailsMode === 'chat' && !a.superapp && openInApp(a)) return;
+  if (detailsMode === 'chat' && !a.superapp && openInApp(a, true)) return;
   // its own window: the hivey app opens (or moves) a details window for this agent, anywhere on the screen
   if (detailsMode === 'window' && EMBED) { window.parent.postMessage({ hivey: 'open-details', id: a.id }, '*'); return; }
   if ($('#drawer').classList.contains('open') && selected === a.id) return closeDrawer();

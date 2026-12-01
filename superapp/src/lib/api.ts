@@ -83,7 +83,7 @@ export const api = {
   fleetSettings: (patch?: Partial<FleetSettings>) => invoke<FleetSettings & { error?: string }>("fleet_settings", { patch }),
   petList: () => invoke<{ current: string | null; pets: { id: string; name: string; about: string }[] }>("pet_list"),
   petUse: (id: string | null) => invoke<string>("pet_use", { id }),
-  detailsWindow: (id: string) => invoke<void>("details_window", { id }),
+  detailsWindow: (id: string, onlyIfOpen = false) => invoke<void>("details_window", { id, onlyIfOpen }),
   menuWindow: (open: boolean) => invoke<void>("menu_window", { open }),
   raiseMain: () => invoke<void>("raise_main"),
 };

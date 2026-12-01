@@ -57,7 +57,7 @@ function loadChats(): Record<string, ClaudeChat> {
 }
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-type View = { type: "claude"; id: string } | { type: "agent"; pane: string; name?: string; from?: string } | { type: "chatgpt"; id: string } | { type: "showcase" } | { type: "settings" } | { type: "fleet"; v: string };
+type View = { type: "claude"; id: string } | { type: "agent"; pane: string; name?: string; from?: string; details?: boolean } | { type: "chatgpt"; id: string } | { type: "showcase" } | { type: "settings" } | { type: "fleet"; v: string };
 
 // ---------- composer ----------
 
@@ -182,8 +182,8 @@ function AgentDetails({ id }: { id: string }) {
   );
 }
 
-function AgentView({ a, onBack, details }: { a: AgentChat; onBack?: () => void; details: boolean }) {
-  const [showDetails, setShowDetails] = useState(true);
+function AgentView({ a, onBack, detailsMode, openDetails }: { a: AgentChat; onBack?: () => void; detailsMode: string; openDetails?: boolean }) {
+  const [showDetails, setShowDetails] = useState(!!openDetails); // only when asked for (ⓘ Details here or on its card)
   const [chat, setChat] = useState<Chat>({ messages: [] });
   const [note, setNote] = useState<string | null>(null);
   const pos = useRef<{ file: string | null; offset: number }>({ file: null, offset: 0 });
@@ -229,7 +229,11 @@ function AgentView({ a, onBack, details }: { a: AgentChat; onBack?: () => void; 
         <strong>{a.group} / {a.title}</strong>
         <span className={`badge ${a.status}`}>{a.status}</span>
         <span className="muted small">{a.kind ?? "agent"} · {a.main ? "swarm agent" : "side chat"} · {a.cwd}</span>
-        {details && <button className="details-toggle" onClick={() => setShowDetails((x) => !x)} title="Show or hide its details beside the chat">ⓘ {showDetails ? "hide details" : "details"}</button>}
+        {detailsMode === "window" ? (
+          <button className="details-toggle" onClick={() => api.detailsWindow(a.id).catch((err) => api.uiLog(`details window: ${err}`))} title="Its reports, last report, wiki and log, in their own window">ⓘ Details</button>
+        ) : (
+          <button className="details-toggle" onClick={() => setShowDetails((x) => !x)} title="Its reports, last report, wiki and log, beside the chat">ⓘ {showDetails ? "Hide details" : "Details"}</button>
+        )}
       </div>
       <ColumnHandles />
       <div className="scroll" ref={ref} onScroll={onScroll}>
@@ -242,7 +246,7 @@ function AgentView({ a, onBack, details }: { a: AgentChat; onBack?: () => void; 
         placeholder={a.swarm ? `Message ${a.swarm}/${a.agentKey} through the hivey bus (delivered when it's idle)…` : `Type into this chat's pane (${a.id}); Claude queues it if busy…`}
       />
     </div>
-    {details && showDetails && <AgentDetails id={a.id} />}
+    {detailsMode !== "window" && showDetails && <AgentDetails id={a.id} />}
     </div>
   );
 }
@@ -1219,7 +1223,7 @@ export default function App() {
       if (!d || d.hivey !== "open-agent" || typeof d.pane !== "string" || !d.pane) return;
       const name = typeof d.name === "string" ? d.name : undefined;
       // Remember the fleet view it came from: it stays lit in the menu and "← back" returns to it.
-      setView((prev) => ({ type: "agent", pane: d.pane, name, from: prev?.type === "fleet" ? prev.v : prev?.type === "agent" ? prev.from : undefined }));
+      setView((prev) => ({ type: "agent", pane: d.pane, name, details: d.details === true, from: prev?.type === "fleet" ? prev.v : prev?.type === "agent" ? prev.from : undefined }));
       refreshAgents();
     };
     window.addEventListener("message", onMessage);
@@ -1357,10 +1361,10 @@ export default function App() {
   const active = view?.type === "claude" ? chats[view.id] : undefined;
   const chatsOfAgents = agentChats(panes, swarms);
   const activeAgent = view?.type === "agent" ? chatsOfAgents.find((a) => a.id === view.pane) : undefined;
-  // Details in its own window: it follows the agent whose chat you open.
+  // Details in its own window: when it is open, it follows the agent whose chat you open (opening a chat never opens it).
   const activeAgentId = activeAgent?.id;
   useEffect(() => {
-    if (detailsMode === "window" && activeAgentId) api.detailsWindow(activeAgentId).catch((err) => api.uiLog(`details window: ${err}`));
+    if (detailsMode === "window" && activeAgentId) api.detailsWindow(activeAgentId, true).catch((err) => api.uiLog(`details window: ${err}`));
   }, [detailsMode, activeAgentId]);
 
   const menuData: MenuData = {
@@ -1440,7 +1444,7 @@ export default function App() {
             onStop={() => api.claudeStop(active.id)}
           />
         ) : activeAgent ? (
-          <AgentView key={activeAgent.id} a={activeAgent} details={detailsMode === "chat"} onBack={view?.type === "agent" && view.from ? () => setView({ type: "fleet", v: view.from! }) : undefined} />
+          <AgentView key={activeAgent.id} a={activeAgent} detailsMode={detailsMode} openDetails={view?.type === "agent" && view.details} onBack={view?.type === "agent" && view.from ? () => setView({ type: "fleet", v: view.from! }) : undefined} />
         ) : view?.type === "agent" ? (
           <div className="pane">
             <div className="muted pad">{hiveyError ?? `Looking for ${view.name ?? "the agent"}'s chat… (it is not in hivey's pane list yet)`}</div>
