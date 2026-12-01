@@ -51,6 +51,42 @@ function remarkCallouts() {
   };
 }
 
+const textOf = (n: any): string => (n?.type === "text" || n?.type === "inlineCode" ? n.value : (n?.children ?? []).map(textOf).join(""));
+/** "**Label:** text": a bold label that ends with a colon (inside or right after the bold). */
+const labelled = (p: any) => {
+  const [s, next] = p?.type === "paragraph" ? p.children : [];
+  return s?.type === "strong" && (/:\s*$/.test(textOf(s)) || (next?.type === "text" && /^\s*:/.test(next.value)));
+};
+const STATUS: Record<string, string> = { done: "✅", blocked: "⛔", waiting: "⏳", next: "➡️" };
+
+/** Easier reading: a list of "**Label:** text" items becomes cards, a paragraph that is only "**Why:**"
+ *  becomes a section heading, and a closing "DONE: …" line becomes a status chip. */
+function remarkCards() {
+  return (tree: any) => {
+    const walk = (node: any) => {
+      if (node.type === "list" && node.children?.length >= 2 && node.children.every((li: any) => labelled(li.children?.[0]))) {
+        node.data = { hProperties: { className: "card-list" } };
+        for (const li of node.children) li.data = { hProperties: { className: "card" } };
+      }
+      if (node.type === "paragraph") {
+        const kids = node.children ?? [];
+        if (kids.length === 1 && kids[0].type === "strong" && /:\s*$/.test(textOf(kids[0])) && textOf(kids[0]).length <= 60)
+          node.data = { hProperties: { className: "md-section" } };
+        const first = kids[0]?.type === "text" ? kids[0] : null;
+        const m = first ? /^(DONE|BLOCKED|WAITING|NEXT)\s*:\s*/i.exec(first.value) : null;
+        if (m) {
+          const kind = m[1].toLowerCase();
+          first.value = first.value.slice(m[0].length);
+          node.data = { hProperties: { className: `status-line status-${kind}` } };
+          node.children.unshift({ type: "strong", children: [{ type: "text", value: `${STATUS[kind]} ${m[1].toUpperCase()}` }] }, { type: "text", value: " " });
+        }
+      }
+      node.children?.forEach(walk);
+    };
+    walk(tree);
+  };
+}
+
 const local = (h: string) => !/^(https?:|mailto:|#)/i.test(h);
 
 /** Markdown with GFM tables, callouts, math, Mermaid, Vega-Lite charts, Excalidraw drawings,
@@ -72,7 +108,7 @@ export const Markdown = memo(function Markdown({ text, streaming }: { text: stri
   return (
     <div className="md">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath, remarkCallouts]}
+        remarkPlugins={[remarkGfm, remarkMath, remarkCallouts, remarkCards]}
         rehypePlugins={[rehypeKatex]}
         urlTransform={(u) => u}
         components={{
@@ -107,7 +143,7 @@ export const Markdown = memo(function Markdown({ text, streaming }: { text: stri
               return <>{link}<Media r={{ src: h, kind: k }} /></>;
             return link;
           },
-          p({ children }) {
+          p({ children, className }) {
             const kids = Array.isArray(children) ? children : [children];
             const only = kids.length === 1 ? kids[0] : null;
             const raw = typeof only === "string" ? only : isValidElement(only) && only.type === "code" ? String((only.props as { children?: unknown }).children ?? "") : "";
@@ -116,7 +152,7 @@ export const Markdown = memo(function Markdown({ text, streaming }: { text: stri
               const k = mediaKind(t);
               if (k) return <Media r={{ src: t, kind: k }} />;
             }
-            return <p>{children}</p>;
+            return <p className={className}>{children}</p>;
           },
           table({ children }) {
             return <div className="table-wrap"><table>{children}</table></div>;

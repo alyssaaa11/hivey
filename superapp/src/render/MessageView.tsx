@@ -4,6 +4,7 @@ import { findMedia, type MediaRef } from "../lib/media";
 import { Markdown } from "./Markdown";
 import { fromYou, parseBus, type BusMessage } from "../lib/bus";
 import { ThumbStrip } from "./Media";
+import { suggestReplies } from "../lib/replies";
 
 type Tool = Extract<Block, { kind: "tool" }>;
 type Piece = { kind: "text"; text: string; key: string } | { kind: "run"; blocks: Block[]; media: MediaRef[]; key: string };
@@ -138,12 +139,30 @@ function BusNote({ m }: { m: BusMessage }) {
   );
 }
 
-export function Conversation({ messages, label }: { messages: Msg[]; label?: string }) {
+/** One-click answers under the agent's last message: what it asked you to reply, its options, or yes / no. */
+function QuickReplies({ text, onReply }: { text: string; onReply: (t: string) => void }) {
+  const [sent, setSent] = useState<string | null>(null);
+  const replies = suggestReplies(text);
+  if (!replies.length) return null;
+  return (
+    <div className="quick-replies">
+      <span className="qr-label">Answer:</span>
+      {replies.map((r) => (
+        <button key={r.send} className={sent === r.send ? "sent" : ""} disabled={sent !== null} title={`Send "${r.send}"`} onClick={() => { setSent(r.send); onReply(r.send); }}>
+          {sent === r.send ? "✓ " : ""}{r.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Conversation({ messages, label, onReply }: { messages: Msg[]; label?: string; onReply?: (t: string) => void }) {
   const seen = new Set<string>();
   const name = label ?? "Claude";
+  const all = turns(messages);
   return (
     <>
-      {turns(messages).map((t) => {
+      {all.map((t, ti) => {
         const first = t[0];
         if (first.role === "user") {
           const text = first.blocks.map((b) => (b.kind === "text" ? b.text : "")).join("\n\n");
@@ -183,6 +202,9 @@ export function Conversation({ messages, label }: { messages: Msg[]; label?: str
               )}
               {live && <span className="cursor" />}
             </div>
+            {onReply && !live && ti === all.length - 1 && (
+              <QuickReplies key={t[t.length - 1].id} text={t.flatMap((m) => m.blocks).map((b) => (b?.kind === "text" ? b.text : "")).filter(Boolean).slice(-1).join("")} onReply={onReply} />
+            )}
           </div>
         );
       })}

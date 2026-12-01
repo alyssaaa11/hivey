@@ -146,7 +146,7 @@ function ClaudeView({ c, update, onSend, onStop }: {
             <p className="muted">Runs Claude Code on your subscription. Answers can include tables, diagrams, charts, math, images, video and audio.</p>
           </div>
         )}
-        <Conversation messages={c.chat.messages} />
+        <Conversation messages={c.chat.messages} onReply={c.chat.busy ? undefined : onSend} />
         {c.chat.error && <div className="error">{c.chat.error}</div>}
       </div>
       {!!c.queued?.length && (
@@ -256,7 +256,7 @@ function AgentView({ a, onBack, detailsMode, openDetails }: { a: AgentChat; onBa
       <ColumnHandles />
       <div className="scroll" ref={ref} onScroll={onScroll}>
         {a.kind && a.kind !== "claude" && <div className="muted">Rich transcripts are read from Claude Code session logs; this chat runs on {a.kind}.</div>}
-        <Conversation messages={chat.messages} label={a.title} />
+        <Conversation messages={chat.messages} label={a.title} onReply={a.outside ? undefined : send} />
         {note && <div className="muted small">{note}</div>}
       </div>
       {a.outside ? (

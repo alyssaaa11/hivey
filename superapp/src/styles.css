@@ -472,3 +472,31 @@ body.resizing-chat iframe { pointer-events: none; }
 /* ← Back in an agent's chat: a clear button, not a faint link */
 .back-btn { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 700; padding: 6px 14px; border-radius: 999px; background: var(--accent); color: #1a1405; border: none; box-shadow: 0 2px 10px rgba(0,0,0,.35); flex: none; }
 .back-btn:hover { filter: brightness(1.08); }
+/* Easier reading in the rich chat (Markdown.tsx remarkCards): "**Label:** text" lists as cards, "**Why:**" as a
+   section heading, "DONE: …" as a status chip; one-click answers under the last message (MessageView QuickReplies). */
+.md ul.card-list, .md ol.card-list { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 10px; }
+.md li.card { margin: 0; padding: 12px 16px 12px 18px; border-radius: 12px; background: rgba(22, 27, 40, .78); border: 1px solid #2c3448; border-left: 3px solid var(--accent); box-shadow: 0 2px 12px rgba(0,0,0,.25); }
+.md li.card:nth-child(4n+2) { border-left-color: #6aa9ff; }
+.md li.card:nth-child(4n+3) { border-left-color: #5fd4a0; }
+.md li.card:nth-child(4n+4) { border-left-color: #c58cff; }
+.md li.card > p { margin: 0; }
+.md li.card > strong:first-child, .md li.card > p:first-child > strong:first-child { display: block; margin-bottom: 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--accent); }
+.md li.card:nth-child(4n+2) > strong:first-child, .md li.card:nth-child(4n+2) > p:first-child > strong:first-child { color: #8fc1ff; }
+.md li.card:nth-child(4n+3) > strong:first-child, .md li.card:nth-child(4n+3) > p:first-child > strong:first-child { color: #7fe3b5; }
+.md li.card:nth-child(4n+4) > strong:first-child, .md li.card:nth-child(4n+4) > p:first-child > strong:first-child { color: #d4a8ff; }
+.md p.md-section { margin: 20px 0 8px; font-size: 12.5px; text-transform: uppercase; letter-spacing: .1em; }
+.md p.md-section strong { color: #8fc1ff; }
+.md ol:has(> li > strong:first-child), .md ol:has(> li > p:first-child > strong:first-child) { padding-left: 0; list-style: none; counter-reset: opt; display: grid; gap: 8px; }
+.md ol:has(> li > strong:first-child) > li, .md ol:has(> li > p:first-child > strong:first-child) > li { counter-increment: opt; position: relative; margin: 0; padding: 10px 14px 10px 46px; border-radius: 12px; background: rgba(22, 27, 40, .6); border: 1px solid #2c3448; }
+.md ol:has(> li > strong:first-child) > li::before, .md ol:has(> li > p:first-child > strong:first-child) > li::before { content: counter(opt); position: absolute; left: 12px; top: 10px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12.5px; font-weight: 800; color: #1a1405; background: var(--accent); }
+.md p.status-line { display: inline-flex; align-items: center; gap: 8px; margin: 14px 0 2px; padding: 5px 12px; border-radius: 999px; font-size: 13px; background: rgba(95, 212, 160, .12); border: 1px solid rgba(95, 212, 160, .35); color: #c9f2de; }
+.md p.status-line strong { font-size: 11.5px; letter-spacing: .08em; color: #7fe3b5; }
+.md p.status-blocked { background: rgba(248, 113, 113, .12); border-color: rgba(248, 113, 113, .4); color: #fecaca; }
+.md p.status-blocked strong { color: #fca5a5; }
+.md p.status-waiting, .md p.status-next { background: rgba(245, 184, 61, .12); border-color: rgba(245, 184, 61, .4); color: #fde7b5; }
+.md p.status-waiting strong, .md p.status-next strong { color: #f5b83d; }
+.quick-replies { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 4px; }
+.quick-replies .qr-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin-right: 2px; }
+.quick-replies button { padding: 7px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600; background: rgba(245, 184, 61, .12); border: 1px solid rgba(245, 184, 61, .55); color: #ffe2a3; text-align: left; }
+.quick-replies button:hover:not(:disabled) { background: var(--accent); color: #1a1405; }
+.quick-replies button.sent { background: var(--accent); color: #1a1405; opacity: 1; }
