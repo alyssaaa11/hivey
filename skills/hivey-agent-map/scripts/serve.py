@@ -246,11 +246,16 @@ end run
 """
 
 
+# argv: the command, then optionally the colours (background r g b, text r g b, 0-65535) from ⚙ Terminal color
 OPEN_TERMINAL = """
 on run argv
   tell application "Terminal"
     activate
-    do script (item 1 of argv)
+    set t to do script (item 1 of argv)
+    if (count of argv) is 7 then
+      set background color of t to {(item 2 of argv) as integer, (item 3 of argv) as integer, (item 4 of argv) as integer}
+      set normal text color of t to {(item 5 of argv) as integer, (item 6 of argv) as integer, (item 7 of argv) as integer}
+    end if
   end tell
 end run
 """
@@ -258,10 +263,81 @@ OPEN_ITERM = """
 on run argv
   tell application "iTerm"
     activate
-    create window with default profile command (item 1 of argv)
+    set w to (create window with default profile command (item 1 of argv))
+    if (count of argv) is 7 then
+      tell current session of w
+        set background color to {(item 2 of argv) as integer, (item 3 of argv) as integer, (item 4 of argv) as integer}
+        set foreground color to {(item 5 of argv) as integer, (item 6 of argv) as integer, (item 7 of argv) as integer}
+      end tell
+    end if
   end tell
 end run
 """
+# argv: a tty, then the colours as above: paints the hivey window already open on that tty
+COLOR_TERMINAL = """
+on run argv
+  set wanted to item 1 of argv
+  tell application "Terminal"
+    repeat with w in windows
+      repeat with t in tabs of w
+        if tty of t is wanted then
+          set background color of t to {(item 2 of argv) as integer, (item 3 of argv) as integer, (item 4 of argv) as integer}
+          set normal text color of t to {(item 5 of argv) as integer, (item 6 of argv) as integer, (item 7 of argv) as integer}
+          return "ok"
+        end if
+      end repeat
+    end repeat
+  end tell
+  return "missing"
+end run
+"""
+COLOR_ITERM = """
+on run argv
+  set wanted to item 1 of argv
+  tell application "iTerm2"
+    repeat with w in windows
+      repeat with t in tabs of w
+        repeat with s in sessions of t
+          if tty of s is wanted then
+            tell s
+              set background color to {(item 2 of argv) as integer, (item 3 of argv) as integer, (item 4 of argv) as integer}
+              set foreground color to {(item 5 of argv) as integer, (item 6 of argv) as integer, (item 7 of argv) as integer}
+            end tell
+            return "ok"
+          end if
+        end repeat
+      end repeat
+    end repeat
+  end tell
+  return "missing"
+end run
+"""
+# ⚙ Terminal color: background and text of the terminal windows the fleet opens for hivey ("default": the app's own)
+TERM_COLORS = {"default": None, "midnight": ("#0d1119", "#e8edf5"), "ocean": ("#0b2233", "#d6f1ff"),
+               "forest": ("#0f2418", "#d8f5e0"), "grape": ("#1e1530", "#eadcff"), "ember": ("#2a140c", "#ffe3d1"),
+               "honey": ("#221a08", "#ffe9b0"), "matrix": ("#000000", "#4dff7a"), "paper": ("#f7f4ea", "#1f2328")}
+
+
+def term_color_args() -> list[str]:
+    """The saved terminal colour as AppleScript argv (bg r g b, text r g b in 0-65535), or [] for the app's own."""
+    pair = TERM_COLORS.get(str(fleet_settings().get("term_color") or "default"))
+    if not pair:
+        return []
+    return [str(int(h[i:i + 2], 16) * 257) for h in pair for i in (1, 3, 5)]
+
+
+def color_terminals(ttys: list[str]) -> None:
+    """Paint the hivey terminal windows on these ttys with the saved colour (nothing for "default")."""
+    args = term_color_args()
+    app = TERMINAL_APPS.get(os.environ.get("TERM_PROGRAM", ""), "Terminal")
+    script = {"Terminal": COLOR_TERMINAL, "iTerm": COLOR_ITERM}.get(app)
+    if not args or not script:
+        return
+    for tty in ttys:
+        try:
+            subprocess.run(["osascript", "-e", script, tty, *args], capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return
 CLOSE_TERMINAL = """
 on run argv
   set wanted to item 1 of argv
@@ -311,7 +387,7 @@ def open_session_terminal(session: str | None) -> bool:
     app = TERMINAL_APPS.get(os.environ.get("TERM_PROGRAM", ""), "Terminal")
     script = OPEN_ITERM if app == "iTerm" else OPEN_TERMINAL
     try:
-        p = subprocess.run(["osascript", "-e", script, cmd], capture_output=True, text=True, timeout=15)
+        p = subprocess.run(["osascript", "-e", script, cmd, *term_color_args()], capture_output=True, text=True, timeout=15)
     except (OSError, subprocess.SubprocessError):
         return False
     return p.returncode == 0
@@ -332,6 +408,7 @@ def raise_terminal(session: str | None = None) -> str:
             except (OSError, subprocess.SubprocessError):
                 break
             if p.stdout.strip() == "ok":
+                color_terminals([tty])  # it keeps the ⚙ Terminal color, even if it was opened before you chose one
                 return "raised"
     subprocess.run(["open", "-a", app], capture_output=True, timeout=10)
     return "raised"
@@ -904,6 +981,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     if str(req["room_theme"]) not in ROOM_THEMES:
                         return self.answer(400, b'{"ok":false,"error":"room_theme: unknown theme"}')
                     cur["room_theme"] = str(req["room_theme"])
+                recolor = False
+                if "term_color" in req:  # ⚙ Terminal color of the hivey terminal windows
+                    if str(req["term_color"]) not in TERM_COLORS:
+                        return self.answer(400, b'{"ok":false,"error":"term_color: unknown colour"}')
+                    recolor = cur.get("term_color") != str(req["term_color"])
+                    cur["term_color"] = str(req["term_color"])
                 import dashboards
                 if "dashboards" in req:  # the Dashboards tab's list, replaced whole (bad entries dropped, tokens kept)
                     cur["dashboards"] = dashboards.clean(req["dashboards"], dashboards.clean(cur.get("dashboards")))
@@ -913,10 +996,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if isinstance(req.get("dashboard_token"), str) and req["dashboard_token"].strip():  # write-only
                     cur["dashboard_token"] = req["dashboard_token"].strip()[:4000]
                 dashboards.write(cur)  # owner-only: it can hold dashboard tokens
+                if recolor:  # the hivey windows already open take the new colour too (in the background)
+                    threading.Thread(target=color_terminals, args=(client_ttys(),), daemon=True).start()
                 return self.answer(200, json.dumps({"ok": True, "every": fleet_every(), "space": cur.get("space"), "track": cur.get("track"),
                                                     "ships": cur.get("ships", {}),
                                                     "spots": clean_spots(cur.get("spots")),
                                                     "room_theme": cur.get("room_theme"),
+                                                    "term_color": cur.get("term_color") or "default",
                                                     "dashboards": dashboards.public(dashboards.clean(cur.get("dashboards"))),
                                                     "dashboard_folders": dashboards.clean_folders(cur.get("dashboard_folders"),
                                                                                                   dashboards.clean(cur.get("dashboards"))),
@@ -934,6 +1020,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                                 "ships": clean_ships(fleet_settings().get("ships")),
                                                 "spots": clean_spots(fleet_settings().get("spots")),
                                                 "room_theme": fleet_settings().get("room_theme"),
+                                                "term_color": fleet_settings().get("term_color") or "default",
                                                 "dashboards": dashboards_public(),
                                                 "dashboard_folders": dashboard_folders(),
                                                 "default_token": has_default_token()}).encode())

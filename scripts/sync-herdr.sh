@@ -3,7 +3,8 @@
 #
 #   hivey update                  get the latest hivey (origin/main), build, install
 #                                 ~/.local/bin/hivey, refresh the hivey skills and live-hand-off
-#                                 running sessions (agents keep running). No tests, no questions:
+#                                 running sessions (agents keep running), and rebuild the desktop app
+#                                 (~/Applications/hivey.app) when its code changed. No tests, no questions:
 #                                 it prints "hivey updated: <old> → <new>". It doesn't migrate:
 #                                 run `hivey migrate` after it (`--dry-run` to preview).
 #                                 HIVEY_UPDATE_MIGRATE=1 migrates in the same run.
@@ -63,6 +64,8 @@ install_and_handoff() {
   bash "$ROOT/scripts/claude-code-setup.sh" || echo "  could not refresh the Claude Code digest (bash scripts/claude-code-setup.sh)"
   # Asked once, the first update that has it: nightly agent monitoring (silent without a terminal).
   "$BIN" agent-map schedule offer || true
+  # hivey: the desktop app (~/Applications/hivey.app), rebuilt only when its code changed.
+  bash "$ROOT/scripts/build-app.sh" || true
   local sessions
   sessions=$("$BIN" session list 2>/dev/null | awk '$2 == "running" {print $1}')
   [ "$quiet" = 1 ] && [ -n "$sessions" ] && echo "  handing off running sessions (agents keep running)…"
@@ -111,6 +114,7 @@ if [ "$CHECK" = 0 ]; then
   if [ "$(git rev-parse HEAD)" = "$OLD_HEAD" ] && [ "$(git rev-parse --short HEAD)" = "$(cat "$INSTALLED_FILE" 2>/dev/null)" ] \
      && cmp -s "$NEWBIN" "$BIN"; then
     echo "hivey is up to date: $BEFORE"
+    bash "$ROOT/scripts/build-app.sh" || true  # hivey: a missing or older desktop app is still built
     exit 0
   fi
   NEW_COMMITS=$(git rev-list --count "$OLD_HEAD..HEAD")

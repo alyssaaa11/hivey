@@ -21,7 +21,7 @@ use tokio::{
 mod transcript;
 
 /// System prompt appended to every Claude chat so answers use what this UI can draw.
-const RICH_PROMPT: &str = "You are answering inside superapp, a desktop UI that renders rich output. \
+const RICH_PROMPT: &str = "You are answering inside the hivey desktop app, a UI that renders rich output. \
 Structure answers so they scan well: open with a one-line bolded takeaway, then use ## section headings and \
 ### subheadings, short paragraphs, bullet lists, **bold** key terms, and GitHub callouts \
 (> [!TIP], > [!NOTE], > [!IMPORTANT], > [!WARNING], > [!CAUTION]) for advice, caveats and risks. \
@@ -539,6 +539,181 @@ fn startup_view() -> Option<String> {
     std::env::var("SUPERAPP_OPEN").ok()
 }
 
+// ---------- version and updates (the Settings page) ----------
+
+/// The hivey checkout this app was built from (the app lives in its superapp/ folder); HIVEY_REPO wins.
+fn hivey_repo() -> PathBuf {
+    if let Some(r) = std::env::var_os("HIVEY_REPO") {
+        return PathBuf::from(r);
+    }
+    let built = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    built.canonicalize().unwrap_or(built)
+}
+
+/// Where `hivey update` (scripts/build-app.sh) installs the app.
+fn installed_app() -> PathBuf {
+    home_dir().join("Applications/hivey.app")
+}
+
+#[derive(Serialize)]
+struct AppInfo {
+    /// The hivey version this app was built with.
+    app_version: String,
+    /// `hivey --version` of the installed hivey command, e.g. "hivey 0.9.131".
+    hivey: String,
+    /// The commit the installed hivey was built from (~/.local/state/hivey/installed-commit).
+    commit: String,
+    repo: String,
+    /// The running app is the one `hivey update` installs (else an older copy, e.g. a build folder).
+    installed: bool,
+}
+
+#[tauri::command]
+async fn app_info(app: AppHandle) -> Result<AppInfo, String> {
+    let mut v = cmd("hivey");
+    v.arg("--version");
+    let hivey = match run_cmd(v, Duration::from_secs(10)).await {
+        Ok(o) if o.code == 0 => o.stdout.trim().to_string(),
+        _ => String::new(),
+    };
+    let commit = std::fs::read_to_string(home_dir().join(".local/state/hivey/installed-commit"))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let installed = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.canonicalize().ok())
+        .is_some_and(|e| installed_app().canonicalize().is_ok_and(|a| e.starts_with(a)));
+    Ok(AppInfo {
+        app_version: app.package_info().version.to_string(),
+        hivey,
+        commit,
+        repo: hivey_repo().display().to_string(),
+        installed,
+    })
+}
+
+#[derive(Serialize)]
+struct UpdateCheck {
+    /// The version on origin/main (its Cargo.toml).
+    latest: String,
+    /// origin/main's short commit.
+    latest_commit: String,
+    /// New commits on origin/main that the installed hivey doesn't have.
+    behind: u32,
+}
+
+async fn git(args: &[&str]) -> Result<String, String> {
+    let mut c = cmd("git");
+    c.arg("-C").arg(hivey_repo()).args(args);
+    let o = run_cmd(c, Duration::from_secs(60)).await?;
+    if o.code != 0 {
+        return Err(o.stderr.trim().chars().take(300).collect());
+    }
+    Ok(o.stdout.trim().to_string())
+}
+
+#[tauri::command]
+async fn check_update() -> Result<UpdateCheck, String> {
+    git(&["fetch", "-q", "origin"]).await?;
+    let latest_commit = git(&["rev-parse", "--short", "origin/main"]).await?;
+    let toml = git(&["show", "origin/main:Cargo.toml"]).await?;
+    let latest = toml
+        .lines()
+        .find_map(|l| l.strip_prefix("version = \"").and_then(|r| r.strip_suffix('"')))
+        .unwrap_or("?")
+        .to_string();
+    let installed = std::fs::read_to_string(home_dir().join(".local/state/hivey/installed-commit"))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let behind = if installed.is_empty() {
+        1
+    } else {
+        git(&["rev-list", "--count", &format!("{installed}..origin/main")])
+            .await
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(1)
+    };
+    Ok(UpdateCheck { latest, latest_commit, behind })
+}
+
+/// One `hivey update` at a time.
+static UPDATING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[derive(Clone, Serialize)]
+struct UpdateDone {
+    code: i32,
+}
+
+/// Runs `hivey update` (pull, build, install hivey and its skills, rebuild this app when it changed),
+/// sending its output as "update-line" events and the exit code as "update-done".
+#[tauri::command]
+async fn run_update(app: AppHandle) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    if UPDATING.swap(true, Ordering::SeqCst) {
+        return Err("an update is already running".into());
+    }
+    let mut c = cmd("hivey");
+    c.arg("update")
+        .current_dir(hivey_repo())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(false);
+    let mut child = match c.spawn() {
+        Ok(ch) => ch,
+        Err(e) => {
+            UPDATING.store(false, Ordering::SeqCst);
+            return Err(format!("could not start hivey update: {e}"));
+        }
+    };
+    let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
+        UPDATING.store(false, Ordering::SeqCst);
+        return Err("no output from hivey update".into());
+    };
+    let app_err = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut lines = BufReader::new(err).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let _ = app_err.emit("update-line", line);
+        }
+    });
+    tauri::async_runtime::spawn(async move {
+        let mut lines = BufReader::new(out).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let _ = app.emit("update-line", line);
+        }
+        let code = match child.wait().await {
+            Ok(s) => s.code().unwrap_or(-1),
+            Err(_) => -1,
+        };
+        UPDATING.store(false, Ordering::SeqCst);
+        let _ = app.emit("update-done", UpdateDone { code });
+    });
+    Ok(())
+}
+
+/// Quits and opens the installed app (the new version after an update).
+#[tauri::command]
+fn restart_app(app: AppHandle) -> Result<(), String> {
+    let target = installed_app();
+    if !target.is_dir() {
+        app.restart();
+    }
+    // Open it a moment after this one has quit, so the new one is a fresh start, not this window.
+    std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg("sleep 1; open \"$0\"")
+        .arg(&target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("could not reopen the app: {e}"))?;
+    app.exit(0);
+    Ok(())
+}
+
 pub fn run() {
     tracing_subscriber::fmt().with_writer(std::io::stderr).init();
     let result = tauri::Builder::default()
@@ -561,7 +736,11 @@ pub fn run() {
             fleet_url,
             publish_desks,
             startup_view,
-            ui_log
+            ui_log,
+            app_info,
+            check_update,
+            run_update,
+            restart_app
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {

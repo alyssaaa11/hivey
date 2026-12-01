@@ -76,7 +76,32 @@ export const api = {
   demoDir: () => invoke<string>("demo_dir"),
   startupView: () => invoke<string | null>("startup_view"),
   uiLog: (line: string) => invoke<void>("ui_log", { line }).catch(() => {}),
+  appInfo: () => invoke<AppInfo>("app_info"),
+  checkUpdate: () => invoke<UpdateCheck>("check_update"),
+  runUpdate: () => invoke<void>("run_update"),
+  restartApp: () => invoke<void>("restart_app"),
 };
+
+export interface AppInfo {
+  app_version: string;
+  hivey: string;
+  commit: string;
+  repo: string;
+  installed: boolean;
+}
+export interface UpdateCheck {
+  latest: string;
+  latest_commit: string;
+  behind: number;
+}
+
+/** `hivey update` output, line by line, then its exit code. */
+export function onUpdate(line: (l: string) => void, done: (code: number) => void): Promise<UnlistenFn[]> {
+  return Promise.all([
+    listen<string>("update-line", (e) => line(e.payload)),
+    listen<{ code: number }>("update-done", (e) => done(e.payload.code)),
+  ]);
+}
 
 export function onClaude(
   line: (chatId: string, line: string) => void,

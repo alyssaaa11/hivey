@@ -165,9 +165,10 @@ function openInApp(a) {
   window.parent.postMessage({ hivey: 'open-agent', pane: a.pane, name: a.name }, '*');
   return true;
 }
-async function act(a, action) {
-  if (action === 'focus' && openInApp(a)) return;
-  if (a.superapp) { toast(`${a.name} is a superapp chat: open it in superapp`); return; }  // no hivey pane to act on
+// terminal: open its terminal window even inside the hivey app (the 🖥 Terminal button), not the app's chat
+async function act(a, action, terminal = false) {
+  if (action === 'focus' && !terminal && openInApp(a)) return;
+  if (a.superapp) { toast(`${a.name} is a hivey app chat: open it in the hivey app`); return; }  // no hivey pane to act on
   if (action === 'focus' || action === 'compact') {
     warpPing();
     toast(action === 'focus' ? `Opening ${a.name} in hivey…` : `Compacting ${a.name}…`);
@@ -498,6 +499,7 @@ function roomStage(a, task = null) {
       ${autoBlock(a)}
       ${actionButtons(a)}
       <div class="talk">${a.asleep ? '' : `<button data-chat title="Chat with it: its live terminal and a message box at the bottom">💬 Chat</button>`}
+        ${a.superapp ? '' : `<button data-term title="Open its terminal in a terminal window">🖥️ Terminal</button>`}
         <button data-voice title="Hear what it wants (local Kokoro voice)">🔊 Say it</button></div>
     </div></div>`;
 }
@@ -517,7 +519,7 @@ async function decide(a, yes, btn) {
 }
 function openChat(a) {
   if (openInApp(a)) return;
-  if (a.superapp) { toast(`${a.name} is a superapp chat: open it in superapp`); return; }  // it has no terminal to show
+  if (a.superapp) { toast(`${a.name} is a hivey app chat: open it in the hivey app`); return; }  // it has no terminal to show
   roomChat = a.id;
   renderChat();
   setTimeout(() => $('#chatin')?.focus(), 50);
@@ -776,6 +778,7 @@ function wireRoomStage(el) {
     const d = e.target.closest('button[data-say]');
     if (d) return d.dataset.say === 'change' ? openChat(a) : decide(a, d.dataset.say === 'approve', d);
     if (e.target.closest('button[data-chat]')) return roomChat === a.id ? closeChat() : openChat(a);
+    if (e.target.closest('button[data-term]')) return act(a, 'focus', true);
     if (e.target.closest('button[data-voice]')) return sayIt(a, true);
     if (e.target.closest('[data-auto-open]')) { autoOpen = a.id; autoGoal = ''; return renderRoom(); }
     if (e.target.closest('[data-auto-cancel]')) { autoOpen = null; return renderRoom(); }
@@ -1987,6 +1990,7 @@ post('/hv-fleet-refresh', { load: true }).then(j => {
   if (Object.keys(server).length) {  // the server's positions win; rebuild if they differ from this browser's
     if (JSON.stringify(server) !== JSON.stringify(local)) { ui.ships = server; save(); if (data) renderAll(); }
   } else if (Object.keys(local).length) saveShips();  // first time: hand this browser's positions to the server
+  if (j.term_color) $('#termcolor').value = j.term_color;  // kept on the fleet server, so every window opens in it
   if (j.room_theme && j.room_theme !== ui.roomTheme) { ui.roomTheme = j.room_theme; save(); if (data && roomish()) renderRoom(); }
   if (j.spots && JSON.stringify(j.spots) !== JSON.stringify(ui.spots || {})) {  // cards pinned in another browser
     if (Object.keys(j.spots).length || !Object.keys(ui.spots || {}).length) { ui.spots = j.spots; save(); if (data && roomish()) renderRoom(); }
@@ -1994,6 +1998,9 @@ post('/hv-fleet-refresh', { load: true }).then(j => {
   }
   setTimeout(poll, 2500); setTimeout(poll, 8000);
 }).catch(() => {});
+$('#termcolor').onchange = e => post('/hv-fleet-settings', { term_color: e.target.value })
+  .then(j => toast(j.term_color === 'default' ? 'Terminal windows keep their own colours' : `Terminal windows open in ${$('#termcolor').selectedOptions[0].text}`))
+  .catch(() => toast('The fleet server is not answering'));
 $('#every').onchange = e => post('/hv-fleet-settings', { every: e.target.value })
   .then(j => { showEvery(j.every); toast({ minute: 'Updates every 10 seconds, no tokens (Haiku summaries when you reload or press ⟳)', '5min': 'Updates every 5 minutes', '15min': 'Updates every 15 minutes', '1h': 'Updates every hour', reload: 'Updates only when you reload or press ⟳' }[j.every]); })
   .catch(() => toast('The fleet server is not answering'));

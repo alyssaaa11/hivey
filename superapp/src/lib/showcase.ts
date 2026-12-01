@@ -6,7 +6,7 @@ const F = "```";
 
 export function showcase(dir: string): Msg[] {
   const d = (f: string) => `${dir}/${f}`;
-  const reply1 = `**superapp turns Claude's answers into rich pages: structure, visuals and media, all inline.**
+  const reply1 = `**hivey turns Claude's answers into rich pages: structure, visuals and media, all inline.**
 
 # A tour of rich output
 
@@ -74,7 +74,7 @@ Use **sketch** in the frame bar for a hand-drawn look, and **full screen** to zo
 
 ${F}mermaid
 flowchart LR
-  you([You]) --> app[superapp]
+  you([You]) --> app[hivey]
   app --> claude[Claude Code]
   app --> gpt[ChatGPT app]
   app --> bus{{hivey bus}}
@@ -88,7 +88,7 @@ ${F}
 ${F}mermaid
 sequenceDiagram
   participant U as You
-  participant S as superapp
+  participant S as hivey
   participant C as claude -p
   U->>S: prompt
   S->>C: stdin + --resume
@@ -180,7 +180,7 @@ ${d("done.mp3")}
 `;
 
   return [
-    { id: "s-u1", role: "user", blocks: [{ kind: "text", text: "Show me everything superapp can render." }] },
+    { id: "s-u1", role: "user", blocks: [{ kind: "text", text: "Show me everything hivey can render." }] },
     {
       id: "s-a1",
       role: "assistant",

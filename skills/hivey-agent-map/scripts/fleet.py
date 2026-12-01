@@ -731,7 +731,7 @@ def superapp_desks(known: set) -> list[dict]:
         out.append({
             "id": str(r["id"]), "pane": "", "pid": None, "tty": "", "hv_session": "", "sock": None,
             "outside": True, "superapp": {"kind": r["kind"], "chat": str(r.get("chat") or "")},
-            "workspace": "superapp", "space": "superapp", "space_label": "✨ superapp",
+            "workspace": "superapp", "space": "superapp", "space_label": "✨ hivey app",
             "emoji": "✳️" if claude else "💬", "about": "",
             "name": str(r.get("title") or "chat")[:80], "role": "session",
             "cli": "Claude Code" if claude else "ChatGPT", "cli_id": "claude" if claude else "chatgpt",

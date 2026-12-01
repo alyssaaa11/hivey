@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "superapp",
+  "productName": "hivey",
   "version": "0.1.0",
   "identifier": "dev.hivey.superapp",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "superapp",
+        "title": "hivey",
         "width": 1320,
         "height": 880,
         "minWidth": 800,

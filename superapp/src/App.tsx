@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import DOMPurify from "dompurify";
 import { applyEvent, applyLines, userMessage, type Chat } from "./lib/claude";
-import { api, initHome, onClaude, type Swarm } from "./lib/api";
+import { api, initHome, onClaude, onUpdate, type AppInfo, type Swarm, type UpdateCheck } from "./lib/api";
 import { findMedia } from "./lib/media";
 import { Conversation } from "./render/MessageView";
 import { Lightbox } from "./render/Lightbox";
@@ -44,7 +44,7 @@ function loadChats(): Record<string, ClaudeChat> {
 }
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-type View = { type: "claude"; id: string } | { type: "agent"; pane: string; name?: string; from?: string } | { type: "chatgpt"; id: string } | { type: "showcase" } | { type: "fleet"; v: string };
+type View = { type: "claude"; id: string } | { type: "agent"; pane: string; name?: string; from?: string } | { type: "chatgpt"; id: string } | { type: "showcase" } | { type: "settings" } | { type: "fleet"; v: string };
 
 // ---------- composer ----------
 
@@ -457,6 +457,194 @@ function ShowcaseView() {
   );
 }
 
+// ---------- chat text size (Cmd + / Cmd - / Cmd 0) ----------
+
+const ZOOM_KEY = "superapp.chatZoom.v1";
+const ZOOM_STEPS = [0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.4, 1.6, 1.8, 2];
+
+/** Cmd+= / Cmd++ makes the chat text bigger, Cmd+- smaller, Cmd+0 resets; remembered between launches. */
+function useChatZoom() {
+  const [zoom, setZoom] = useState(() => {
+    const z = Number(localStorage.getItem(ZOOM_KEY));
+    return ZOOM_STEPS.includes(z) ? z : 1;
+  });
+  useEffect(() => {
+    document.documentElement.style.setProperty("--chat-zoom", String(zoom));
+    localStorage.setItem(ZOOM_KEY, String(zoom));
+  }, [zoom]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const step = (d: number) => setZoom((z) => ZOOM_STEPS[Math.max(0, Math.min(ZOOM_STEPS.length - 1, ZOOM_STEPS.indexOf(z) + d))] ?? 1);
+      if (e.key === "=" || e.key === "+") step(1);
+      else if (e.key === "-" || e.key === "_") step(-1);
+      else if (e.key === "0") setZoom(1);
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+}
+
+// ---------- chat background (the hivey Tasks room wallpapers, public/rooms/<id>.jpg) ----------
+
+const BG_KEY = "superapp.chatBg.v1";
+/** id, label, accent colour (r g b) for the glass cards; "plain" is the old flat look. */
+const BACKGROUNDS: [string, string, string][] = [
+  ["plain", "⬛ Plain", "245 184 61"], ["beach", "🏝 Beach", "45 212 191"], ["space", "🪐 Space", "167 139 250"],
+  ["craft", "🚀 Spacecraft", "56 189 248"], ["nature", "🌲 Nature", "134 239 172"], ["office", "🏢 Office", "251 191 36"],
+  ["newyork", "🗽 New York", "96 165 250"], ["sea", "🌊 Sea", "251 146 60"], ["singularity", "🕳 Singularity", "251 146 60"],
+  ["deepspace", "🌌 Deep space", "129 140 248"],
+];
+
+function useChatBackground() {
+  const [bg, setBg] = useState(() => {
+    const v = localStorage.getItem(BG_KEY);
+    return BACKGROUNDS.some((b) => b[0] === v) ? (v as string) : "beach";
+  });
+  useEffect(() => localStorage.setItem(BG_KEY, bg), [bg]);
+  return [BACKGROUNDS.find((b) => b[0] === bg) ?? BACKGROUNDS[0], setBg] as const;
+}
+
+// ---------- the menu: a floating card you drag by its title and fold into a pill ----------
+
+const MENU_KEY = "superapp.menu.v1";
+interface MenuPos { x: number; y: number; folded: boolean }
+
+function useFloatingMenu() {
+  const [m, setM] = useState<MenuPos>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(MENU_KEY) ?? "");
+      if (typeof v.x === "number" && typeof v.y === "number") return { x: v.x, y: v.y, folded: !!v.folded };
+    } catch { /* first launch */ }
+    return { x: 14, y: 14, folded: false };
+  });
+  useEffect(() => localStorage.setItem(MENU_KEY, JSON.stringify(m)), [m]);
+  const card = useRef<HTMLElement>(null);
+  // Keep the card on screen (the window may have shrunk since it was placed).
+  const clamp = useCallback((x: number, y: number) => {
+    const r = card.current?.getBoundingClientRect();
+    const w = r?.width ?? 260, h = Math.min(r?.height ?? 200, 120);
+    return { x: Math.max(0, Math.min(window.innerWidth - w, x)), y: Math.max(0, Math.min(window.innerHeight - h, y)) };
+  }, []);
+  useEffect(() => {
+    const fit = () => setM((v) => ({ ...v, ...clamp(v.x, v.y) }));
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [clamp, m.folded]);
+  const onGrab = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    const start = { px: e.clientX, py: e.clientY, x: m.x, y: m.y };
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    document.body.classList.add("dragging"); // iframes would swallow the pointer otherwise
+    const move = (ev: PointerEvent) => setM((v) => ({ ...v, ...clamp(start.x + ev.clientX - start.px, start.y + ev.clientY - start.py) }));
+    const up = () => {
+      document.body.classList.remove("dragging");
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  };
+  const toggle = () => setM((v) => ({ ...v, folded: !v.folded }));
+  return { m, card, onGrab, toggle };
+}
+
+// ---------- settings: version and updates ----------
+
+function SettingsView() {
+  const [info, setInfo] = useState<AppInfo | null>(null);
+  const [check, setCheck] = useState<UpdateCheck | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [log, setLog] = useState<string[]>([]);
+  const [state, setState] = useState<"idle" | "running" | "done" | "failed">("idle");
+  const logRef = useRef<HTMLPreElement>(null);
+
+  const loadInfo = useCallback(() => api.appInfo().then(setInfo, (e) => setErr(String(e))), []);
+  const runCheck = useCallback(() => {
+    setChecking(true);
+    setErr(null);
+    api.checkUpdate().then(setCheck, (e) => setErr(`Could not check: ${e}`)).finally(() => setChecking(false));
+  }, []);
+  useEffect(() => {
+    loadInfo();
+    runCheck();
+  }, [loadInfo, runCheck]);
+  useEffect(() => {
+    const un = onUpdate(
+      (l) => setLog((x) => [...x.slice(-400), l]),
+      (code) => {
+        setState(code === 0 ? "done" : "failed");
+        loadInfo();
+        runCheck();
+      },
+    );
+    return () => {
+      un.then((fns) => fns.forEach((f) => f()));
+    };
+  }, [loadInfo, runCheck]);
+  useEffect(() => {
+    const el = logRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [log]);
+
+  const update = () => {
+    setLog([]);
+    setState("running");
+    api.runUpdate().catch((e) => {
+      setLog([String(e)]);
+      setState("failed");
+    });
+  };
+  // A newer app was installed when its version differs from this window's.
+  const newApp = state === "done" && log.some((l) => l.includes("hivey app") && l.includes("installed"));
+  const upToDate = check && check.behind === 0;
+
+  return (
+    <div className="pane">
+      <div className="toolbar"><strong>⚙ Settings</strong></div>
+      <div className="scroll">
+        <div className="settings-card">
+          <h2>Version</h2>
+          <div className="kv"><span>hivey app</span><b>{info ? info.app_version : "…"}</b></div>
+          <div className="kv"><span>hivey</span><b>{info ? `${info.hivey || "not found"}${info.commit ? ` (${info.commit})` : ""}` : "…"}</b></div>
+          <div className="kv"><span>latest</span><b>{check ? `${check.latest} (${check.latest_commit})` : checking ? "checking…" : "—"}</b></div>
+          {info && !info.installed && (
+            <p className="muted small">This window isn't the installed app. After an update, Restart opens ~/Applications/hivey.app.</p>
+          )}
+          <div className="update-row">
+            {state === "running" ? (
+              <span className="live">updating… (hivey, its skills and this app; a few minutes)</span>
+            ) : upToDate && state !== "failed" ? (
+              <span className="ok-text">✓ hivey is up to date</span>
+            ) : check ? (
+              <span className="accent-text">{check.behind} new update{check.behind === 1 ? "" : "s"} available</span>
+            ) : null}
+            <span className="grow" />
+            <button onClick={runCheck} disabled={checking || state === "running"}>{checking ? "Checking…" : "Check for updates"}</button>
+            <button className="primary" onClick={update} disabled={state === "running"}>{upToDate ? "Reinstall / rebuild" : "Update now"}</button>
+          </div>
+          {err && <div className="error">{err}</div>}
+          {state === "done" && (
+            <div className="update-done">
+              <span>✓ Updated.{newApp ? " A new hivey app is installed: restart to use it." : ""}</span>
+              <button className="primary" onClick={() => api.restartApp()}>Restart hivey app</button>
+            </div>
+          )}
+          {state === "failed" && <div className="error">The update stopped. Its output is below.</div>}
+          {log.length > 0 && <pre ref={logRef} className="update-log">{log.join("\n")}</pre>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ---------- app ----------
 
 export default function App() {
@@ -467,6 +655,9 @@ export default function App() {
   const [hiveyError, setHiveyError] = useState<string | null>(null);
   const [cgChats, setCgChats] = useState<Record<string, CgChat>>(loadCgChats);
   const [choosing, setChoosing] = useState(false); // the "new chat" picker: Claude Code or ChatGPT
+  useChatZoom();
+  const [bg, setBg] = useChatBackground();
+  const menu = useFloatingMenu();
 
   useEffect(() => {
     initHome().catch(() => {});
@@ -671,9 +862,12 @@ export default function App() {
   const activeAgent = view?.type === "agent" ? chatsOfAgents.find((a) => a.id === view.pane) : undefined;
 
   return (
-    <div className="app">
-      <aside className="sidebar">
-        <div className="brand">superapp</div>
+    <div className={`app ${bg[0] !== "plain" ? "themed" : ""}`} style={{ "--acc": bg[2] } as CSSProperties}>
+      <aside ref={menu.card} className={`sidebar ${menu.m.folded ? "folded" : ""}`} style={{ left: menu.m.x, top: menu.m.y }}>
+        <div className="brand" onPointerDown={menu.onGrab} onDoubleClick={menu.toggle} title="Drag to move · double-click to fold">
+          <span className="grip">⠿</span>hivey
+          <button className="fold" onClick={menu.toggle} title={menu.m.folded ? "Open the menu" : "Fold the menu"}>{menu.m.folded ? "▸" : "–"}</button>
+        </div>
         <div className="section">
           <div className="section-head">Chats <button className="link" onClick={() => setChoosing((x) => !x)}>{choosing ? "cancel" : "+ new chat"}</button></div>
           {choosing && (
@@ -704,9 +898,19 @@ export default function App() {
         <div className={`item ${view?.type === "showcase" ? "active" : ""}`} onClick={() => setView({ type: "showcase" })}>
           <span className="item-title">✨ Showcase</span>
         </div>
+        <div className={`item ${view?.type === "settings" ? "active" : ""}`} onClick={() => setView({ type: "settings" })}>
+          <span className="item-title">⚙ Settings</span>
+        </div>
+        <label className="bg-pick" title="The background behind your chats">
+          <span>Background</span>
+          <select value={bg[0]} onChange={(e) => setBg(e.target.value)}>
+            {BACKGROUNDS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+          </select>
+        </label>
         <FleetSection active={view?.type === "fleet" ? view.v : view?.type === "agent" ? view.from : undefined} onOpen={(v) => setView({ type: "fleet", v })} />
       </aside>
       <main className="main">
+        {bg[0] !== "plain" && view?.type !== "fleet" && <div key={bg[0]} className="backdrop" style={{ backgroundImage: `url('/rooms/${bg[0]}.jpg')` }} />}
         {active ? (
           <ClaudeView
             key={active.id}
@@ -725,6 +929,8 @@ export default function App() {
           <FleetView v={view.v} />
         ) : view?.type === "showcase" ? (
           <ShowcaseView />
+        ) : view?.type === "settings" ? (
+          <SettingsView />
         ) : cgActive ? (
           <ChatGptView
             key={cgActive.id}
@@ -736,7 +942,7 @@ export default function App() {
           />
         ) : (
           <div className="welcome">
-            <h1>superapp</h1>
+            <h1>hivey</h1>
             <p className="muted">Claude Code, ChatGPT and your hivey agents in one window, with rich output.</p>
             <button className="primary" onClick={newChat}>New Claude chat</button>{" "}
             <button onClick={() => setView({ type: "showcase" })}>✨ See the showcase</button>

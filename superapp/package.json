@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "node scripts/copy-fonts.mjs && vite",
-    "build": "node scripts/copy-fonts.mjs && tsc --noEmit && vite build",
+    "dev": "node scripts/copy-fonts.mjs && node scripts/copy-rooms.mjs && vite",
+    "build": "node scripts/copy-fonts.mjs && node scripts/copy-rooms.mjs && tsc --noEmit && vite build",
     "test": "vitest run",
     "tauri": "tauri",
     "fonts": "node scripts/copy-fonts.mjs"
