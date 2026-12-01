@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Main window: core events only; all process access goes through our own commands",
-  "windows": ["main"],
-  "permissions": ["core:default"]
+  "windows": ["main", "menu"],
+  "permissions": ["core:default", "core:window:allow-start-dragging", "core:window:allow-set-focus", "core:window:allow-show", "core:window:allow-unminimize"]
 }

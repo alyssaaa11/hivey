@@ -12,7 +12,7 @@ use std::{
 
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::Command,
@@ -491,6 +491,41 @@ async fn fleet_url() -> Result<String, String> {
     Ok(format!("http://127.0.0.1:{port}/fleet/"))
 }
 
+/// Reads the fleet settings, or changes some first: `patch` holds any of every, track, space, room_theme,
+/// term_mode and term_profile (the fleet page's ⚙ settings, which the app shows in its own Settings). Goes through the
+/// fleet server, which checks each value, keeps the file and repaints the open hivey terminal windows.
+#[tauri::command]
+async fn fleet_settings(patch: Option<Value>) -> Result<Value, String> {
+    let base = fleet_url().await?;
+    let origin = base.trim_end_matches("/fleet/").to_string();
+    let mut body = serde_json::Map::new();
+    // Plain text only (the server checks each value against what it knows: modes, profiles, agents).
+    let plain = |s: &str| !s.is_empty() && s.len() <= 200 && !s.chars().any(|c| c.is_control());
+    if let Some(Value::Object(m)) = patch {
+        for (k, v) in m {
+            let ok = match k.as_str() {
+                "every" | "track" | "space" | "room_theme" | "term_mode" | "term_open_mode" => v.as_str().is_some_and(plain),
+                // one agent's own way to open its terminal ("" clears it)
+                "term_open" => v["agent"].as_str().is_some_and(plain) && v["how"].as_str().is_some(),
+                // one agent's own Terminal profile ("" clears it)
+                "term_profile" => v["agent"].as_str().is_some_and(plain) && v["profile"].as_str().is_some_and(|p| p.is_empty() || plain(p)),
+                _ => false,
+            };
+            if !ok {
+                return Err(format!("bad setting {k}"));
+            }
+            body.insert(k, v);
+        }
+    }
+    let mut c = cmd("curl");
+    c.args(["-s", "-m", "10", "-X", "POST", "-H", "Content-Type: application/json", "-H"])
+        .arg(format!("Origin: {origin}"))
+        .args(["--data-binary", &Value::Object(body).to_string()])
+        .arg(format!("{origin}/hv-fleet-settings"));
+    let o = run_cmd(c, Duration::from_secs(15)).await?;
+    serde_json::from_str(&o.stdout).map_err(|_| format!("the fleet server answered: {}", o.stdout.chars().take(200).collect::<String>()))
+}
+
 /// Publishes superapp's chats to ~/.hivey/superapp/desks.json for the hivey fleet page, which shows them
 /// as agents and tasks next to hivey's. Written whole and atomically (temp file + rename).
 #[tauri::command]
@@ -513,7 +548,6 @@ fn publish_desks(desks: Value) -> Result<(), String> {
 /// Folder of the sample files the Showcase chat embeds (bundled as app resources).
 #[tauri::command]
 fn demo_dir(app: tauri::AppHandle) -> Result<String, String> {
-    use tauri::Manager;
     let dir = app.path().resource_dir().map_err(|e| e.to_string())?.join("demo");
     Ok(dir.display().to_string())
 }
@@ -714,10 +748,73 @@ fn restart_app(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+// ---------- the menu in its own window ----------
+
+/// Where the popped-out menu window was last (physical pixels), so it opens there again.
+fn menu_pos_file() -> PathBuf {
+    home_dir().join(".hivey/superapp/menu-window.json")
+}
+
+/// Opens the menu in its own small window (above other windows, movable anywhere) or closes it.
+#[tauri::command]
+fn menu_window(app: AppHandle, open: bool) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("menu") {
+        if open {
+            let _ = w.set_focus();
+        } else {
+            w.close().map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    }
+    if !open {
+        return Ok(());
+    }
+    let w = tauri::WebviewWindowBuilder::new(&app, "menu", tauri::WebviewUrl::App("index.html?menu=1".into()))
+        .title("hivey")
+        .inner_size(270.0, 600.0)
+        .min_inner_size(200.0, 160.0)
+        .always_on_top(true)
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .build()
+        .map_err(|e| format!("could not open the menu window: {e}"))?;
+    let saved = std::fs::read_to_string(menu_pos_file())
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    if let Some(v) = saved {
+        if let (Some(x), Some(y)) = (v["x"].as_i64(), v["y"].as_i64()) {
+            let _ = w.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
+        }
+        if let (Some(wd), Some(ht)) = (v["w"].as_u64(), v["h"].as_u64()) {
+            let _ = w.set_size(tauri::PhysicalSize::new(wd as u32, ht as u32));
+        }
+    }
+    Ok(())
+}
+
+fn save_menu_window(w: &tauri::Window) {
+    let (Ok(p), Ok(sz)) = (w.outer_position(), w.inner_size()) else { return };
+    let path = menu_pos_file();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, serde_json::json!({ "x": p.x, "y": p.y, "w": sz.width, "h": sz.height }).to_string());
+}
+
 pub fn run() {
     tracing_subscriber::fmt().with_writer(std::io::stderr).init();
     let result = tauri::Builder::default()
         .manage(Running::default())
+        .on_window_event(|w, ev| match (w.label(), ev) {
+            ("menu", tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) => save_menu_window(w),
+            // Closing the menu window puts the menu back in the app.
+            ("menu", tauri::WindowEvent::Destroyed) => {
+                let _ = w.app_handle().emit_to("main", "menu-closed", ());
+            }
+            // Closing the app's window quits, menu window included.
+            ("main", tauri::WindowEvent::Destroyed) => w.app_handle().exit(0),
+            _ => {}
+        })
         .invoke_handler(tauri::generate_handler![
             home,
             claude_send,
@@ -740,7 +837,9 @@ pub fn run() {
             app_info,
             check_update,
             run_update,
-            restart_app
+            restart_app,
+            menu_window,
+            fleet_settings
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {

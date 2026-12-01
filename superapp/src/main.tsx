@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import App from "./App";
+import App, { MenuWindowApp } from "./App";
 import "./styles.css";
 import { api } from "./lib/api";
 
@@ -15,4 +15,6 @@ document.addEventListener("securitypolicyviolation", (e) => {
 (window as unknown as { EXCALIDRAW_ASSET_PATH: string }).EXCALIDRAW_ASSET_PATH = "/excalidraw/";
 
 const root = document.getElementById("root");
-if (root) createRoot(root).render(<StrictMode><App /></StrictMode>);
+// index.html?menu=1 is the menu popped out into its own window.
+const menuWindow = new URLSearchParams(location.search).get("menu") === "1";
+if (root) createRoot(root).render(<StrictMode>{menuWindow ? <MenuWindowApp /> : <App />}</StrictMode>);

@@ -246,15 +246,16 @@ end run
 """
 
 
-# argv: the command, then optionally the colours (background r g b, text r g b, 0-65535) from ⚙ Terminal color
+# argv: the command, then optionally a Terminal profile ("settings set") name from ⚙ Terminal profiles
 OPEN_TERMINAL = """
 on run argv
   tell application "Terminal"
     activate
     set t to do script (item 1 of argv)
-    if (count of argv) is 7 then
-      set background color of t to {(item 2 of argv) as integer, (item 3 of argv) as integer, (item 4 of argv) as integer}
-      set normal text color of t to {(item 5 of argv) as integer, (item 6 of argv) as integer, (item 7 of argv) as integer}
+    if (count of argv) is 2 then
+      try
+        set current settings of t to settings set (item 2 of argv)
+      end try
     end if
   end tell
 end run
@@ -263,26 +264,27 @@ OPEN_ITERM = """
 on run argv
   tell application "iTerm"
     activate
-    set w to (create window with default profile command (item 1 of argv))
-    if (count of argv) is 7 then
-      tell current session of w
-        set background color to {(item 2 of argv) as integer, (item 3 of argv) as integer, (item 4 of argv) as integer}
-        set foreground color to {(item 5 of argv) as integer, (item 6 of argv) as integer, (item 7 of argv) as integer}
-      end tell
+    if (count of argv) is 2 then
+      try
+        create window with profile (item 2 of argv) command (item 1 of argv)
+        return
+      end try
     end if
+    create window with default profile command (item 1 of argv)
   end tell
 end run
 """
-# argv: a tty, then the colours as above: paints the hivey window already open on that tty
-COLOR_TERMINAL = """
+# argv: a tty, then a profile name: gives the hivey window already open on that tty this profile
+PROFILE_TERMINAL = """
 on run argv
   set wanted to item 1 of argv
   tell application "Terminal"
     repeat with w in windows
       repeat with t in tabs of w
         if tty of t is wanted then
-          set background color of t to {(item 2 of argv) as integer, (item 3 of argv) as integer, (item 4 of argv) as integer}
-          set normal text color of t to {(item 5 of argv) as integer, (item 6 of argv) as integer, (item 7 of argv) as integer}
+          try
+            set current settings of t to settings set (item 2 of argv)
+          end try
           return "ok"
         end if
       end repeat
@@ -291,53 +293,110 @@ on run argv
   return "missing"
 end run
 """
-COLOR_ITERM = """
-on run argv
-  set wanted to item 1 of argv
-  tell application "iTerm2"
-    repeat with w in windows
-      repeat with t in tabs of w
-        repeat with s in sessions of t
-          if tty of s is wanted then
-            tell s
-              set background color to {(item 2 of argv) as integer, (item 3 of argv) as integer, (item 4 of argv) as integer}
-              set foreground color to {(item 5 of argv) as integer, (item 6 of argv) as integer, (item 7 of argv) as integer}
-            end tell
-            return "ok"
-          end if
-        end repeat
-      end repeat
-    end repeat
-  end tell
-  return "missing"
-end run
-"""
-# ⚙ Terminal color: background and text of the terminal windows the fleet opens for hivey ("default": the app's own)
-TERM_COLORS = {"default": None, "midnight": ("#0d1119", "#e8edf5"), "ocean": ("#0b2233", "#d6f1ff"),
-               "forest": ("#0f2418", "#d8f5e0"), "grape": ("#1e1530", "#eadcff"), "ember": ("#2a140c", "#ffe3d1"),
-               "honey": ("#221a08", "#ffe9b0"), "matrix": ("#000000", "#4dff7a"), "paper": ("#f7f4ea", "#1f2328")}
+# Light or plain built-in profiles that "each agent its own" skips (you can still pick them per agent).
+AUTO_SKIP = {"Basic", "Man Page", "Novel", "Clear Light", "Silver Aerogel", "Solid Colors"}
+_profiles_cache: tuple[float, list[str]] = (0.0, [])
 
 
-def term_color_args() -> list[str]:
-    """The saved terminal colour as AppleScript argv (bg r g b, text r g b in 0-65535), or [] for the app's own."""
-    pair = TERM_COLORS.get(str(fleet_settings().get("term_color") or "default"))
-    if not pair:
+def term_profiles() -> list[str]:
+    """The profiles installed in Terminal (its Settings → Profiles), sorted; cached for a minute."""
+    global _profiles_cache
+    if time.time() - _profiles_cache[0] < 60 and _profiles_cache[1]:
+        return _profiles_cache[1]
+    names: list[str] = []
+    try:  # Terminal's preferences, not Terminal itself (asking Terminal would open it)
+        import plistlib
+        p = subprocess.run(["defaults", "export", "com.apple.Terminal", "-"], capture_output=True, timeout=10)
+        names = sorted(plistlib.loads(p.stdout).get("Window Settings", {}).keys(), key=str.lower)
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+        pass
+    _profiles_cache = (time.time(), names)
+    return names
+
+
+def term_profile_for(name: str) -> str | None:
+    """The profile a terminal window for this agent (or hivey session) opens in: its own choice in
+    term_profiles, else the ⚙ choice term_mode: "auto" (each agent its own, always the same one for the same
+    name), "default" (the terminal's own: None) or one profile for all."""
+    cur = fleet_settings()
+    profiles = term_profiles()
+    own = (cur.get("term_profiles") or {}).get(name)
+    if own in profiles:
+        return own
+    mode = str(cur.get("term_mode") or "auto")
+    if mode == "default" or not profiles:
+        return None
+    if mode != "auto":
+        return mode if mode in profiles else None
+    pool = [p for p in profiles if p not in AUTO_SKIP] or profiles
+    import hashlib
+    return pool[int(hashlib.md5(name.encode()).hexdigest(), 16) % len(pool)]
+
+
+def profile_args(name: str) -> list[str]:
+    p = term_profile_for(name)
+    return [p] if p else []
+
+
+def term_open_for(name: str) -> str:
+    """How an agent's 🖥️ Terminal opens: "attach" (only this agent, in a window of its own) or "hivey" (the
+    hivey workspace on it): its own choice in term_open, else term_open_mode (default "attach")."""
+    cur = fleet_settings()
+    own = (cur.get("term_open") or {}).get(name)
+    if own in ("attach", "hivey"):
+        return own
+    return "hivey" if cur.get("term_open_mode") == "hivey" else "attach"
+
+
+def term_settings(cur: dict) -> dict:
+    """⚙ Terminal profiles for the pages: the mode, the installed profiles and each agent's profile."""
+    return {"term_mode": cur.get("term_mode") or "auto", "term_profiles_list": term_profiles(),
+            "term_open_mode": "hivey" if cur.get("term_open_mode") == "hivey" else "attach",
+            "term_agents": [{"name": n, "own": (cur.get("term_profiles") or {}).get(n, ""), "profile": term_profile_for(n) or "",
+                             "open_own": (cur.get("term_open") or {}).get(n, ""), "open": term_open_for(n)}
+                            for n in agent_names()]}
+
+
+def agent_names() -> list[str]:
+    """The hivey agents on the fleet page that a terminal window can show (for ⚙ Terminal profiles)."""
+    try:
+        agents = json.loads(FLEET_JSON.read_text()).get("agents", [])
+    except (OSError, ValueError):
         return []
-    return [str(int(h[i:i + 2], 16) * 257) for h in pair for i in (1, 3, 5)]
+    return sorted({str(a.get("name")) for a in agents if a.get("pane") and not a.get("outside") and not a.get("superapp")},
+                  key=str.lower)
 
 
-def color_terminals(ttys: list[str]) -> None:
-    """Paint the hivey terminal windows on these ttys with the saved colour (nothing for "default")."""
-    args = term_color_args()
-    app = TERMINAL_APPS.get(os.environ.get("TERM_PROGRAM", ""), "Terminal")
-    script = {"Terminal": COLOR_TERMINAL, "iTerm": COLOR_ITERM}.get(app)
-    if not args or not script:
+def profile_terminals() -> None:
+    """Give the hivey terminal windows open now their profile (after ⚙ Terminal profiles changed): each
+    `hivey agent attach` window its agent's, each hivey window its session's. Terminal only."""
+    try:
+        agents = json.loads(FLEET_JSON.read_text()).get("agents", [])
+        out = subprocess.run(["ps", "-axo", "tty=,command="], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, ValueError, subprocess.SubprocessError):
         return
-    for tty in ttys:
-        try:
-            subprocess.run(["osascript", "-e", script, tty, *args], capture_output=True, text=True, timeout=10)
-        except (OSError, subprocess.SubprocessError):
-            return
+    by_pane = {a.get("pane"): str(a.get("name")) for a in agents if a.get("pane")}
+    for line in out.splitlines():
+        f = line.split(None, 1)
+        if len(f) < 2 or f[0] in ("??", "-"):
+            continue
+        args = f[1].split()
+        if not args or os.path.basename(args[0]) != "hivey":
+            continue
+        if "attach" in args and "agent" in args:
+            name = by_pane.get(args[args.index("attach") + 1] if args.index("attach") + 1 < len(args) else "")
+        elif len(args) == 1 or args[1] in ("attach", "--session", "-s", "session"):
+            name = args[3] if args[1:3] == ["session", "attach"] and len(args) > 3 else "default"
+        else:
+            continue
+        prof = term_profile_for(name) if name else None
+        if prof:
+            try:
+                subprocess.run(["osascript", "-e", PROFILE_TERMINAL, "/dev/" + f[0], prof], capture_output=True, timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                return
+
+
 CLOSE_TERMINAL = """
 on run argv
   set wanted to item 1 of argv
@@ -383,11 +442,30 @@ def open_session_terminal(session: str | None) -> bool:
         return False
     cmd = shlex.quote(exe) if not session or session == "default" else \
         f"{shlex.quote(exe)} session attach {shlex.quote(session)}"
-    cmd = f"exec {cmd}"  # the window ends with hivey (when the session is stopped or you quit)
+    # The window ends with hivey (when the session is stopped or you quit). Not `exec`: hivey would inherit the
+    # helpers the shell's prompt started, never reap them, and Terminal would ask before closing the window.
+    cmd = f"{cmd}; exit"
     app = TERMINAL_APPS.get(os.environ.get("TERM_PROGRAM", ""), "Terminal")
     script = OPEN_ITERM if app == "iTerm" else OPEN_TERMINAL
     try:
-        p = subprocess.run(["osascript", "-e", script, cmd, *term_color_args()], capture_output=True, text=True, timeout=15)
+        p = subprocess.run(["osascript", "-e", script, cmd, *profile_args(session or "default")], capture_output=True,
+                           text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return p.returncode == 0
+
+
+def open_agent_terminal(exe: str, session: str | None, pane: str, name: str = "") -> bool:
+    """A new terminal window with just this agent's terminal (`hivey agent attach`), not the whole hivey
+    workspace; --takeover: a window opened for it before gives it up. Closing the window leaves the agent running."""
+    if not PANE.match(pane) or (session and not SESSION_NAME.match(session)):
+        return False
+    where = "" if not session or session == "default" else f" --session {shlex.quote(session)}"
+    cmd = f"{shlex.quote(exe)}{where} agent attach {shlex.quote(pane)} --takeover; exit"  # not exec: see open_session_terminal
+    app = TERMINAL_APPS.get(os.environ.get("TERM_PROGRAM", ""), "Terminal")
+    script = OPEN_ITERM if app == "iTerm" else OPEN_TERMINAL
+    try:
+        p = subprocess.run(["osascript", "-e", script, cmd, *profile_args(name or pane)], capture_output=True, text=True, timeout=15)
     except (OSError, subprocess.SubprocessError):
         return False
     return p.returncode == 0
@@ -408,7 +486,9 @@ def raise_terminal(session: str | None = None) -> str:
             except (OSError, subprocess.SubprocessError):
                 break
             if p.stdout.strip() == "ok":
-                color_terminals([tty])  # it keeps the ⚙ Terminal color, even if it was opened before you chose one
+                prof = term_profile_for(session or "default")  # it keeps its ⚙ Terminal profile
+                if prof and app == "Terminal":
+                    subprocess.run(["osascript", "-e", PROFILE_TERMINAL, tty, prof], capture_output=True, timeout=10)
                 return "raised"
     subprocess.run(["open", "-a", app], capture_output=True, timeout=10)
     return "raised"
@@ -648,7 +728,7 @@ def fleet_action(desk_id: str, action: str, session: str = "", path: str = "", t
         return False, "hivey not found"
     desk = fleet_desk(desk_id)
     if desk and desk.get("outside"):  # a Claude session in a plain terminal tab: hivey can't type into it
-        if action == "focus":
+        if action in ("focus", "terminal"):
             return (True, "its terminal tab is in front") if raise_tty(desk.get("tty") or "") else \
                 (False, "runs outside hivey; could not find its terminal tab")
         if action == "wiki":
@@ -672,7 +752,7 @@ def fleet_action(desk_id: str, action: str, session: str = "", path: str = "", t
             hours = 0
         return automode.start(desk_id, hours, str(extra.get("goal") or ""))
     if desk.get("asleep"):  # an agent of a stopped session: start the session (compact/clear wait until then)
-        if action == "focus":
+        if action in ("focus", "terminal"):
             return session_action(desk.get("hv_session") or "")
         return False, f"session {desk.get('hv_session')} is stopped; open it first"
     if action == "focus":
@@ -685,6 +765,13 @@ def fleet_action(desk_id: str, action: str, session: str = "", path: str = "", t
         where = desk.get("hv_session") or "default"
         return True, {"opened": f"opened in a new terminal on session {where}",
                       "raised": "opened in hivey"}.get(how, "focused in hivey (bring its terminal forward yourself)")
+    if action == "terminal" and term_open_for(str(desk.get("name") or "")) == "hivey":
+        action = "focus"  # this agent's 🖥️ Terminal opens hivey (the whole workspace) on it, like ↗ Open
+    if action == "terminal":  # 🖥️ Terminal: only this agent, in a window of its own
+        if desk.get("hibernated"):
+            hv(exe, sock, "hibernate", "wake", pane, timeout=20)
+        return (True, "opened its terminal in a new window") if open_agent_terminal(exe, desk.get("hv_session"), pane, str(desk.get("name") or "")) \
+            else (False, "could not open a terminal window")
     if action == "clean-claude-md":
         return clean_claude_md(exe, sock, pane)
     if action == "read":  # the chat window's live terminal
@@ -982,11 +1069,37 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                         return self.answer(400, b'{"ok":false,"error":"room_theme: unknown theme"}')
                     cur["room_theme"] = str(req["room_theme"])
                 recolor = False
-                if "term_color" in req:  # ⚙ Terminal color of the hivey terminal windows
-                    if str(req["term_color"]) not in TERM_COLORS:
-                        return self.answer(400, b'{"ok":false,"error":"term_color: unknown colour"}')
-                    recolor = cur.get("term_color") != str(req["term_color"])
-                    cur["term_color"] = str(req["term_color"])
+                if "term_mode" in req:  # ⚙ Terminal profiles: "auto" (each agent its own), "default" or a profile
+                    mode = str(req["term_mode"])
+                    if mode not in ("auto", "default") and mode not in term_profiles():
+                        return self.answer(400, b'{"ok":false,"error":"term_mode: auto, default or a Terminal profile"}')
+                    recolor = recolor or cur.get("term_mode", "auto") != mode
+                    cur["term_mode"] = mode
+                if "term_open_mode" in req:  # how 🖥️ Terminal opens, for every agent: "attach" or "hivey"
+                    if req["term_open_mode"] not in ("attach", "hivey"):
+                        return self.answer(400, b'{"ok":false,"error":"term_open_mode: attach or hivey"}')
+                    cur["term_open_mode"] = req["term_open_mode"]
+                if isinstance(req.get("term_open"), dict):  # one agent's own: {"agent": name, "how": attach|hivey|""}
+                    who, how = str(req["term_open"].get("agent") or ""), str(req["term_open"].get("how") or "")
+                    if not who or len(who) > 200 or how not in ("", "attach", "hivey"):
+                        return self.answer(400, b'{"ok":false,"error":"term_open: an agent and attach or hivey"}')
+                    own = dict(cur.get("term_open") or {})
+                    if how:
+                        own[who] = how
+                    else:
+                        own.pop(who, None)
+                    cur["term_open"] = own
+                if isinstance(req.get("term_profile"), dict):  # one agent's own profile: {"agent": name, "profile": p|""}
+                    who, prof = str(req["term_profile"].get("agent") or ""), str(req["term_profile"].get("profile") or "")
+                    if not who or len(who) > 200 or (prof and prof not in term_profiles()):
+                        return self.answer(400, b'{"ok":false,"error":"term_profile: an agent and a Terminal profile"}')
+                    own = dict(cur.get("term_profiles") or {})
+                    if prof:
+                        own[who] = prof
+                    else:
+                        own.pop(who, None)
+                    cur["term_profiles"] = own
+                    recolor = True
                 import dashboards
                 if "dashboards" in req:  # the Dashboards tab's list, replaced whole (bad entries dropped, tokens kept)
                     cur["dashboards"] = dashboards.clean(req["dashboards"], dashboards.clean(cur.get("dashboards")))
@@ -997,12 +1110,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     cur["dashboard_token"] = req["dashboard_token"].strip()[:4000]
                 dashboards.write(cur)  # owner-only: it can hold dashboard tokens
                 if recolor:  # the hivey windows already open take the new colour too (in the background)
-                    threading.Thread(target=color_terminals, args=(client_ttys(),), daemon=True).start()
+                    threading.Thread(target=profile_terminals, daemon=True).start()
                 return self.answer(200, json.dumps({"ok": True, "every": fleet_every(), "space": cur.get("space"), "track": cur.get("track"),
                                                     "ships": cur.get("ships", {}),
                                                     "spots": clean_spots(cur.get("spots")),
                                                     "room_theme": cur.get("room_theme"),
-                                                    "term_color": cur.get("term_color") or "default",
+                                                    **term_settings(cur),
                                                     "dashboards": dashboards.public(dashboards.clean(cur.get("dashboards"))),
                                                     "dashboard_folders": dashboards.clean_folders(cur.get("dashboard_folders"),
                                                                                                   dashboards.clean(cur.get("dashboards"))),
@@ -1020,7 +1133,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                                 "ships": clean_ships(fleet_settings().get("ships")),
                                                 "spots": clean_spots(fleet_settings().get("spots")),
                                                 "room_theme": fleet_settings().get("room_theme"),
-                                                "term_color": fleet_settings().get("term_color") or "default",
+                                                **term_settings(fleet_settings()),
                                                 "dashboards": dashboards_public(),
                                                 "dashboard_folders": dashboard_folders(),
                                                 "default_token": has_default_token()}).encode())

@@ -80,6 +80,8 @@ export const api = {
   checkUpdate: () => invoke<UpdateCheck>("check_update"),
   runUpdate: () => invoke<void>("run_update"),
   restartApp: () => invoke<void>("restart_app"),
+  fleetSettings: (patch?: Partial<FleetSettings>) => invoke<FleetSettings & { error?: string }>("fleet_settings", { patch }),
+  menuWindow: (open: boolean) => invoke<void>("menu_window", { open }),
 };
 
 export interface AppInfo {
@@ -113,4 +115,23 @@ export function onClaude(
       exit(e.payload.chat_id, e.payload.code, e.payload.stderr),
     ),
   ]);
+}
+
+/** The fleet page's ⚙ settings (kept by the fleet server, shared by every browser and the app). */
+export interface FleetSettings {
+  every: string;
+  track: string;
+  space: string;
+  room_theme: string;
+  /** "auto" (each agent its own Terminal profile), "default" (the terminal's own) or one profile for all. */
+  term_mode: string;
+  /** Pin one agent's profile ("" goes back to term_mode). Write-only. */
+  term_profile: { agent: string; profile: string };
+  term_profiles_list: string[];
+  /** How 🖥️ Terminal opens for every agent: "attach" (only it, in its own window) or "hivey" (the workspace on it). */
+  term_open_mode: string;
+  /** Pin one agent's way ("" goes back to term_open_mode). Write-only. */
+  term_open: { agent: string; how: string };
+  /** Each agent: its pinned profile and way to open ("" none), and what it uses now. */
+  term_agents: { name: string; own: string; profile: string; open_own: string; open: string }[];
 }

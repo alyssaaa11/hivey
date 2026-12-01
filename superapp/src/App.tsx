@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import DOMPurify from "dompurify";
+import { emitTo, listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { applyEvent, applyLines, userMessage, type Chat } from "./lib/claude";
-import { api, initHome, onClaude, onUpdate, type AppInfo, type Swarm, type UpdateCheck } from "./lib/api";
+import { api, initHome, onClaude, onUpdate, type AppInfo, type FleetSettings, type Swarm, type UpdateCheck } from "./lib/api";
 import { findMedia } from "./lib/media";
 import { Conversation } from "./render/MessageView";
 import { Lightbox } from "./render/Lightbox";
@@ -557,7 +559,90 @@ function useFloatingMenu() {
 
 // ---------- settings: version and updates ----------
 
-function SettingsView() {
+const FLEET_TRACKS: [string, string][] = [
+  ["random", "new each time"], ["1", "cosmic ambient"], ["2", "cosmic ambient II"], ["3", "dark techno"], ["4", "synthwave cruise"],
+  ["5", "glitch downtempo"], ["6", "cinematic drones"], ["7", "lo-fi stars"], ["8", "berlin sequencer"], ["9", "deep house orbit"], ["10", "liquid drum & bass"],
+];
+const FLEET_EVERY: [string, string][] = [["minute", "every 10 seconds"], ["5min", "every 5 min"], ["15min", "every 15 min"], ["1h", "every hour"], ["reload", "on reload only"]];
+const FLEET_SPACES: [string, string][] = [["random", "new each time"], ["1", "violet"], ["2", "emerald"], ["3", "crimson"], ["4", "deep blue"], ["5", "golden suns"], ["6", "singularity"]];
+
+/** The fleet page's own settings (its header ⚙, hidden inside the app) and the terminal colour. */
+function FleetSettingsCards() {
+  const [cur, setCur] = useState<Partial<FleetSettings> | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    api.fleetSettings().then(setCur, (e) => setNote(`The fleet server is not answering: ${e}`));
+  }, []);
+  const set = (patch: Partial<FleetSettings>) => {
+    setCur((c) => ({ ...c, ...patch }));
+    api.fleetSettings(patch).then(
+      (j) => {
+        setCur(j);
+        setNote(j.error ?? "Saved.");
+      },
+      (e) => setNote(String(e)),
+    );
+  };
+  const row = (label: string, key: "every" | "track" | "space" | "room_theme", opts: [string, string][], fallback: string) => (
+    <label className="set-row">
+      <span>{label}</span>
+      <select value={cur?.[key] ?? fallback} disabled={!cur} onChange={(e) => set({ [key]: e.target.value })}>
+        {opts.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+      </select>
+    </label>
+  );
+  return (
+    <>
+      <div className="settings-card">
+        <h2>🛸 hivey fleet</h2>
+        <p className="muted small">Agents, Tasks, Board and the other hivey views. Saved for every browser too.</p>
+        {row("🎵 Music", "track", FLEET_TRACKS, "random")}
+        {row("⏱ Updates", "every", FLEET_EVERY, "minute")}
+        {row("🌌 Agents background", "space", FLEET_SPACES, "random")}
+        {row("🏝 Tasks room", "room_theme", [["grid", "🟦 Grid"], ...BACKGROUNDS.filter(([k]) => k !== "plain").map(([k, l]) => [k, l] as [string, string])], "grid")}
+      </div>
+      <div className="settings-card">
+        <h2>🖥️ Agent terminals</h2>
+        <p className="muted small">What 🖥️ Terminal on an agent's card opens (only that agent in a new window, or hivey with all your agents, on it), and the Terminal profile its window uses, from the profiles installed in Terminal. Windows already open change too.</p>
+        <label className="set-row">
+          <span>Opens</span>
+          <select value={cur?.term_open_mode ?? "attach"} disabled={!cur} onChange={(e) => set({ term_open_mode: e.target.value })}>
+            <option value="attach">only the agent, in a new window</option>
+            <option value="hivey">hivey (all agents), on the agent</option>
+          </select>
+        </label>
+        <label className="set-row">
+          <span>Profile</span>
+          <select value={cur?.term_mode ?? "auto"} disabled={!cur} onChange={(e) => set({ term_mode: e.target.value })}>
+            <option value="auto">its own profile (a different one each)</option>
+            <option value="default">the terminal's own</option>
+            {(cur?.term_profiles_list ?? []).map((p) => <option key={p} value={p}>all in {p}</option>)}
+          </select>
+        </label>
+        <div className="term-agents">
+          {(cur?.term_agents ?? []).map((a) => (
+            <div key={a.name} className="set-row agent-row">
+              <span>{a.name}</span>
+              <select value={a.open_own} title="What its 🖥️ Terminal opens" onChange={(e) => set({ term_open: { agent: a.name, how: e.target.value } })}>
+                <option value="">{a.open === "hivey" ? "as set: hivey" : "as set: only it"}</option>
+                <option value="attach">only it, new window</option>
+                <option value="hivey">hivey, on it</option>
+              </select>
+              <select value={a.own} title="Its Terminal profile" onChange={(e) => set({ term_profile: { agent: a.name, profile: e.target.value } })}>
+                <option value="">{a.profile ? `auto: ${a.profile}` : "the terminal's own"}</option>
+                {(cur?.term_profiles_list ?? []).map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </div>
+          ))}
+          {cur && !(cur.term_agents ?? []).length && <p className="muted small">No hivey agents yet.</p>}
+        </div>
+      </div>
+      {note && <p className="muted small set-note">{note}</p>}
+    </>
+  );
+}
+
+function SettingsView({ bg, setBg }: { bg: string; setBg: (b: string) => void }) {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [check, setCheck] = useState<UpdateCheck | null>(null);
   const [checking, setChecking] = useState(false);
@@ -640,7 +725,107 @@ function SettingsView() {
           {state === "failed" && <div className="error">The update stopped. Its output is below.</div>}
           {log.length > 0 && <pre ref={logRef} className="update-log">{log.join("\n")}</pre>}
         </div>
+        <div className="settings-card">
+          <h2>💬 Chats</h2>
+          <label className="set-row">
+            <span>Background</span>
+            <select value={bg} onChange={(e) => setBg(e.target.value)}>
+              {BACKGROUNDS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            </select>
+          </label>
+          <div className="set-row"><span>Text size</span><span className="muted">⌘ + bigger · ⌘ − smaller · ⌘ 0 reset</span></div>
+        </div>
+        <FleetSettingsCards />
       </div>
+    </div>
+  );
+}
+
+// ---------- the menu's contents (in the app, or popped out into its own window) ----------
+
+const MENU_OUT_KEY = "superapp.menuOut.v1";
+export interface MenuData {
+  claude: { id: string; title: string; busy: boolean; active: boolean }[];
+  cg: { id: string; title: string; busy: boolean; queued: boolean; active: boolean }[];
+  view: string | null;
+  fleet?: string;
+  bg: string;
+}
+export type MenuAction =
+  | { type: "claude" | "chatgpt" | "remove-claude" | "remove-chatgpt"; id: string }
+  | { type: "new-claude" | "new-chatgpt" | "showcase" | "settings" | "dock" }
+  | { type: "fleet"; v: string }
+  | { type: "bg"; bg: string };
+
+function MenuBody({ data, act }: { data: MenuData; act: (a: MenuAction) => void }) {
+  const [choosing, setChoosing] = useState(false); // the "new chat" picker: Claude Code or ChatGPT
+  return (
+    <>
+      <div className="section">
+        <div className="section-head">Chats <button className="link" onClick={() => setChoosing((x) => !x)}>{choosing ? "cancel" : "+ new chat"}</button></div>
+        {choosing && (
+          <div className="new-chat">
+            <button onClick={() => { setChoosing(false); act({ type: "new-claude" }); }}><span>✳️</span>Claude Code</button>
+            <button onClick={() => { setChoosing(false); act({ type: "new-chatgpt" }); }}><span>💬</span>ChatGPT</button>
+          </div>
+        )}
+        {/* Every chat is on the hivey Agents and Tasks walls; here only the open or working ones. */}
+        <div className="muted small menu-hint">All chats are in hivey Agents and Tasks</div>
+        {data.claude.map((c) => (
+          <div key={c.id} className={`item ${c.active ? "active" : ""}`} onClick={() => act({ type: "claude", id: c.id })}>
+            <span className={`dot ${c.busy ? "working" : ""}`} />
+            <span className="item-kind">✳️</span>
+            <span className="item-title">{c.title}</span>
+            <button className="x" title="delete chat" onClick={(e) => { e.stopPropagation(); act({ type: "remove-claude", id: c.id }); }}>×</button>
+          </div>
+        ))}
+        {data.cg.map((c) => (
+          <div key={c.id} className={`item ${c.active ? "active" : ""}`} onClick={() => act({ type: "chatgpt", id: c.id })}>
+            <span className={`dot ${c.busy ? (c.queued ? "queued" : "working") : ""}`} />
+            <span className="item-kind">💬</span>
+            <span className="item-title">{c.title}</span>
+            <button className="x" title="delete chat" onClick={(e) => { e.stopPropagation(); act({ type: "remove-chatgpt", id: c.id }); }}>×</button>
+          </div>
+        ))}
+      </div>
+      <div className={`item ${data.view === "showcase" ? "active" : ""}`} onClick={() => act({ type: "showcase" })}>
+        <span className="item-title">✨ Showcase</span>
+      </div>
+      <div className={`item ${data.view === "settings" ? "active" : ""}`} onClick={() => act({ type: "settings" })}>
+        <span className="item-title">⚙ Settings</span>
+      </div>
+      <FleetSection active={data.fleet} onOpen={(v) => act({ type: "fleet", v })} />
+    </>
+  );
+}
+
+/** The menu in its own window (index.html?menu=1): it shows what the app sends and sends clicks back. */
+export function MenuWindowApp() {
+  const [state, setState] = useState<{ data: MenuData; acc: string } | null>(null);
+  useEffect(() => {
+    const un = listen<{ data: MenuData; acc: string }>("menu-state", (e) => setState(e.payload));
+    un.then(() => emitTo("main", "menu-ready", null).catch(() => {}));
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
+  const act = (a: MenuAction) => emitTo("main", "menu-action", a).catch(() => {});
+  // The top strip and the title move the window (the window has no title bar of its own).
+  const drag = (e: React.MouseEvent) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+    e.preventDefault();
+    getCurrentWindow().startDragging().catch((err) => api.uiLog(`menu drag: ${err}`));
+  };
+  return (
+    <div className="menu-window" style={{ "--acc": state?.acc ?? "245 184 61" } as CSSProperties}>
+      <div className="menu-drag" data-tauri-drag-region onMouseDown={drag} title="Drag to move the menu" />
+      <aside className="sidebar">
+        <div className="brand" data-tauri-drag-region onMouseDown={drag}>
+          <span className="grip" data-tauri-drag-region>⠿</span>hivey
+          <button className="fold" onClick={() => act({ type: "dock" })} title="Put the menu back inside the app">⇲</button>
+        </div>
+        {state ? <MenuBody data={state.data} act={act} /> : <div className="muted small pad">connecting to the hivey app…</div>}
+      </aside>
     </div>
   );
 }
@@ -654,10 +839,11 @@ export default function App() {
   const [panes, setPanes] = useState<Pane[]>([]);
   const [hiveyError, setHiveyError] = useState<string | null>(null);
   const [cgChats, setCgChats] = useState<Record<string, CgChat>>(loadCgChats);
-  const [choosing, setChoosing] = useState(false); // the "new chat" picker: Claude Code or ChatGPT
   useChatZoom();
   const [bg, setBg] = useChatBackground();
   const menu = useFloatingMenu();
+  const [menuOut, setMenuOut] = useState(() => localStorage.getItem(MENU_OUT_KEY) === "1"); // the menu in its own window
+  const [menuTick, setMenuTick] = useState(0); // the menu window (re)loaded: send it the data again
 
   useEffect(() => {
     initHome().catch(() => {});
@@ -861,54 +1047,67 @@ export default function App() {
   const chatsOfAgents = agentChats(panes, swarms);
   const activeAgent = view?.type === "agent" ? chatsOfAgents.find((a) => a.id === view.pane) : undefined;
 
+  const menuData: MenuData = {
+    claude: ordered.filter((c) => c.chat.busy || active?.id === c.id).map((c) => ({ id: c.id, title: c.title, busy: !!c.chat.busy, active: active?.id === c.id })),
+    cg: cgOrdered.filter((c) => c.busy || cgActive?.id === c.id).map((c) => ({ id: c.id, title: c.title, busy: !!c.busy, queued: !!c.busy && cgFirst !== c.id, active: cgActive?.id === c.id })),
+    view: view?.type ?? null,
+    fleet: view?.type === "fleet" ? view.v : view?.type === "agent" ? view.from : undefined,
+    bg: bg[0],
+  };
+  const menuAct = (a: MenuAction) => {
+    if (a.type === "claude") setView({ type: "claude", id: a.id });
+    else if (a.type === "chatgpt") setView({ type: "chatgpt", id: a.id });
+    else if (a.type === "remove-claude") removeChat(a.id);
+    else if (a.type === "remove-chatgpt") removeCgChat(a.id);
+    else if (a.type === "new-claude") newChat();
+    else if (a.type === "new-chatgpt") newCgChat();
+    else if (a.type === "showcase") setView({ type: "showcase" });
+    else if (a.type === "settings") setView({ type: "settings" });
+    else if (a.type === "fleet") setView({ type: "fleet", v: a.v });
+    else if (a.type === "bg") setBg(a.bg);
+    else if (a.type === "dock") setMenuOut(false);
+  };
+  // The popped-out menu window gets the menu's data whenever it changes and sends its clicks back.
+  const actRef = useRef(menuAct);
+  actRef.current = menuAct;
+  const dataJson = JSON.stringify(menuData);
+  useEffect(() => {
+    if (menuOut) emitTo("menu", "menu-state", { data: JSON.parse(dataJson), acc: bg[2] }).catch(() => {});
+  }, [menuOut, dataJson, bg]);
+  useEffect(() => {
+    const uns = [
+      listen<MenuAction>("menu-action", (e) => {
+        actRef.current(e.payload);
+        // A click in the popped-out menu brings the app's window to the front (not for ⇲ dock).
+        if (e.payload.type !== "dock") {
+          const w = getCurrentWindow();
+          w.unminimize().then(() => w.show()).then(() => w.setFocus()).catch((err) => api.uiLog(`raise app: ${err}`));
+        }
+      }),
+      listen("menu-ready", () => setMenuTick((n) => n + 1)),
+      listen("menu-closed", () => setMenuOut(false)),
+    ];
+    return () => uns.forEach((u) => u.then((f) => f()));
+  }, []);
+  useEffect(() => {
+    if (menuOut && menuTick) emitTo("menu", "menu-state", { data: JSON.parse(dataJson), acc: bg[2] }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menuTick]);
+  useEffect(() => {
+    localStorage.setItem(MENU_OUT_KEY, menuOut ? "1" : "");
+    api.menuWindow(menuOut).catch((e) => api.uiLog(`menu window: ${e}`));
+  }, [menuOut]);
+
   return (
     <div className={`app ${bg[0] !== "plain" ? "themed" : ""}`} style={{ "--acc": bg[2] } as CSSProperties}>
-      <aside ref={menu.card} className={`sidebar ${menu.m.folded ? "folded" : ""}`} style={{ left: menu.m.x, top: menu.m.y }}>
+      {!menuOut && <aside ref={menu.card} className={`sidebar ${menu.m.folded ? "folded" : ""}`} style={{ left: menu.m.x, top: menu.m.y }}>
         <div className="brand" onPointerDown={menu.onGrab} onDoubleClick={menu.toggle} title="Drag to move · double-click to fold">
           <span className="grip">⠿</span>hivey
+          <button className="fold popout" onClick={() => setMenuOut(true)} title="Move the menu into its own window, anywhere on the screen">⧉</button>
           <button className="fold" onClick={menu.toggle} title={menu.m.folded ? "Open the menu" : "Fold the menu"}>{menu.m.folded ? "▸" : "–"}</button>
         </div>
-        <div className="section">
-          <div className="section-head">Chats <button className="link" onClick={() => setChoosing((x) => !x)}>{choosing ? "cancel" : "+ new chat"}</button></div>
-          {choosing && (
-            <div className="new-chat">
-              <button onClick={() => { setChoosing(false); newChat(); }}><span>✳️</span>Claude Code</button>
-              <button onClick={() => { setChoosing(false); newCgChat(); }}><span>💬</span>ChatGPT</button>
-            </div>
-          )}
-          {/* Every chat is on the hivey Agents and Tasks walls; here only the open or working ones. */}
-          <div className="muted small menu-hint">All chats are in hivey Agents and Tasks</div>
-          {ordered.filter((c) => c.chat.busy || active?.id === c.id).map((c) => (
-            <div key={c.id} className={`item ${active?.id === c.id ? "active" : ""}`} onClick={() => setView({ type: "claude", id: c.id })}>
-              <span className={`dot ${c.chat.busy ? "working" : ""}`} />
-              <span className="item-kind">✳️</span>
-              <span className="item-title">{c.title}</span>
-              <button className="x" title="delete chat" onClick={(e) => { e.stopPropagation(); removeChat(c.id); }}>×</button>
-            </div>
-          ))}
-          {cgOrdered.filter((c) => c.busy || cgActive?.id === c.id).map((c) => (
-            <div key={c.id} className={`item ${cgActive?.id === c.id ? "active" : ""}`} onClick={() => setView({ type: "chatgpt", id: c.id })}>
-              <span className={`dot ${c.busy ? (cgFirst === c.id ? "working" : "queued") : ""}`} />
-              <span className="item-kind">💬</span>
-              <span className="item-title">{c.title}</span>
-              <button className="x" title="delete chat" onClick={(e) => { e.stopPropagation(); removeCgChat(c.id); }}>×</button>
-            </div>
-          ))}
-        </div>
-        <div className={`item ${view?.type === "showcase" ? "active" : ""}`} onClick={() => setView({ type: "showcase" })}>
-          <span className="item-title">✨ Showcase</span>
-        </div>
-        <div className={`item ${view?.type === "settings" ? "active" : ""}`} onClick={() => setView({ type: "settings" })}>
-          <span className="item-title">⚙ Settings</span>
-        </div>
-        <label className="bg-pick" title="The background behind your chats">
-          <span>Background</span>
-          <select value={bg[0]} onChange={(e) => setBg(e.target.value)}>
-            {BACKGROUNDS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-          </select>
-        </label>
-        <FleetSection active={view?.type === "fleet" ? view.v : view?.type === "agent" ? view.from : undefined} onOpen={(v) => setView({ type: "fleet", v })} />
-      </aside>
+        <MenuBody data={menuData} act={menuAct} />
+      </aside>}
       <main className="main">
         {bg[0] !== "plain" && view?.type !== "fleet" && <div key={bg[0]} className="backdrop" style={{ backgroundImage: `url('/rooms/${bg[0]}.jpg')` }} />}
         {active ? (
@@ -930,7 +1129,7 @@ export default function App() {
         ) : view?.type === "showcase" ? (
           <ShowcaseView />
         ) : view?.type === "settings" ? (
-          <SettingsView />
+          <SettingsView bg={bg[0]} setBg={setBg} />
         ) : cgActive ? (
           <ChatGptView
             key={cgActive.id}
