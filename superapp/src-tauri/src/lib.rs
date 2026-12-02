@@ -563,13 +563,36 @@ async fn fleet_settings(patch: Option<Value>) -> Result<Value, String> {
 /// outside hivey, its terminal tab comes to the front). `id` is the fleet desk id.
 #[tauri::command]
 async fn agent_terminal(id: String) -> Result<String, String> {
+    let v = fleet_action(&id, "terminal").await?;
+    let msg = v["message"].as_str().unwrap_or("").to_string();
+    if v["ok"].as_bool() == Some(true) { Ok(msg) } else { Err(if msg.is_empty() { "could not open its terminal".into() } else { msg }) }
+}
+
+// hivey: ⇢ Move into hivey on a chat outside hivey: the fleet server ends it in its terminal tab and
+// resumes it in a new workspace of the current hivey session. Returns the new pane id.
+#[tauri::command]
+async fn adopt_outside(id: String) -> Result<String, String> {
+    if !id.starts_with("outside/") {
+        return Err("only a chat outside hivey can be moved".into());
+    }
+    let v = fleet_action(&id, "adopt").await?;
+    let pane = v["message"]["pane"].as_str().unwrap_or("").to_string();
+    if v["ok"].as_bool() == Some(true) && !pane.is_empty() {
+        return Ok(pane);
+    }
+    let msg = v["message"].as_str().unwrap_or("could not move it into hivey");
+    Err(msg.to_string())
+}
+
+/// POST {id, action} to the fleet server's /hv-fleet-action; its JSON answer ({ok, message}).
+async fn fleet_action(id: &str, action: &str) -> Result<Value, String> {
     let ok_id = !id.is_empty() && id.len() <= 160 && !id.chars().any(|c| c.is_control() || c == '"' || c == '\\');
     if !ok_id {
         return Err("bad agent id".into());
     }
     let base = fleet_url().await?;
     let origin = base.trim_end_matches("/fleet/").to_string();
-    let body = serde_json::json!({ "id": id, "action": "terminal" }).to_string();
+    let body = serde_json::json!({ "id": id, "action": action }).to_string();
     let mut c = cmd("curl");
     c.args(["-s", "-m", "30", "-X", "POST", "-H", "Content-Type: application/json", "-H"])
         .arg(format!("Origin: {origin}"))
@@ -577,9 +600,7 @@ async fn agent_terminal(id: String) -> Result<String, String> {
         .arg(body)
         .arg(format!("{origin}/hv-fleet-action"));
     let o = run_cmd(c, Duration::from_secs(40)).await?;
-    let v: Value = serde_json::from_str(&o.stdout).map_err(|_| format!("the fleet server answered: {}", o.stdout.chars().take(200).collect::<String>()))?;
-    let msg = v["message"].as_str().unwrap_or("").to_string();
-    if v["ok"].as_bool() == Some(true) { Ok(msg) } else { Err(if msg.is_empty() { "could not open its terminal".into() } else { msg }) }
+    serde_json::from_str(&o.stdout).map_err(|_| format!("the fleet server answered: {}", o.stdout.chars().take(200).collect::<String>()))
 }
 
 /// The desktop pets and the one in use (`hivey pet list --json`).
@@ -1037,6 +1058,7 @@ pub fn run() {
             details_window,
             fleet_settings,
             agent_terminal,
+            adopt_outside,
             pet_list,
             pet_use
         ])

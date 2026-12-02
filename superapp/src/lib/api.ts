@@ -89,6 +89,8 @@ export const api = {
   raiseMain: () => invoke<void>("raise_main"),
   /** Opens the agent's terminal (as its 🖥️ Terminal on the fleet page does); id is its fleet desk id. */
   agentTerminal: (id: string) => invoke<string>("agent_terminal", { id }),
+  /** Moves a chat outside hivey into the current hivey session; the new pane id. */
+  adoptOutside: (id: string) => invoke<string>("adopt_outside", { id }),
 };
 
 export interface AppInfo {

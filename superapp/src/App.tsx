@@ -192,7 +192,8 @@ function AgentDetails({ id }: { id: string }) {
   );
 }
 
-function AgentView({ a, detailsMode, openDetails }: { a: AgentChat; detailsMode: string; openDetails?: boolean }) {
+function AgentView({ a, detailsMode, openDetails, onMoved }: { a: AgentChat; detailsMode: string; openDetails?: boolean; onMoved?: (pane: string) => void }) {
+  const [moving, setMoving] = useState<"ask" | "busy" | null>(null);
   const [showDetails, setShowDetails] = useState(!!openDetails); // only when asked for (ⓘ Details here or on its card)
   const [chat, setChat] = useState<Chat>({ messages: [] });
   const [note, setNote] = useState<string | null>(null);
@@ -258,7 +259,25 @@ function AgentView({ a, detailsMode, openDetails }: { a: AgentChat; detailsMode:
         <ContextMeter context={chat.context} />
       </div>
       {a.outside ? (
-        <div className="muted small pad">It runs in a terminal outside hivey, so messages can't be sent from here: type in its terminal (🖥️ Terminal above).</div>
+        <div className="muted small pad outside-move">
+          {moving === "ask" ? (
+            <>
+              It closes in its terminal tab and continues here, in a new workspace of hivey, with the whole conversation.{" "}
+              <button className="details-toggle" onClick={() => {
+                setMoving("busy");
+                setNote("moving it into hivey…");
+                api.adoptOutside(a.id).then((pane) => { setNote(null); onMoved?.(pane); }, (e) => { setMoving(null); setNote(`not moved: ${e}`); });
+              }}>Move it</button>{" "}
+              <button className="details-toggle" onClick={() => setMoving(null)}>Cancel</button>
+            </>
+          ) : (
+            <>
+              It runs in a terminal outside hivey, so messages can't be sent from here.{" "}
+              <button className="details-toggle" disabled={moving === "busy" || a.status === "working"} title={a.status === "working" ? "It is working: move it when it is idle" : "Continue this chat inside hivey, where you can message it from here"}
+                onClick={() => setMoving("ask")}>⇢ Move into hivey</button>
+            </>
+          )}
+        </div>
       ) : (
       <Composer
         onSend={send}
@@ -1763,7 +1782,8 @@ export default function App() {
             onStop={() => api.claudeStop(active.id)}
           />
         ) : activeAgent ? (
-          <AgentView key={activeAgent.id} a={activeAgent} detailsMode={detailsMode} openDetails={view?.type === "agent" && view.details} />
+          <AgentView key={activeAgent.id} a={activeAgent} detailsMode={detailsMode} openDetails={view?.type === "agent" && view.details}
+            onMoved={(pane) => { setView((prev) => ({ type: "agent", pane, name: activeAgent.title.replace(/ \(outside hivey\)$/, ""), from: prev?.type === "agent" ? prev.from : undefined })); refreshAgents(); }} />
         ) : view?.type === "agent" ? (
           <div className="pane">
             <div className="muted pad">{hiveyError ?? `Looking for ${view.name ?? "the agent"}'s chat… (it is not in hivey's pane list yet)`}</div>

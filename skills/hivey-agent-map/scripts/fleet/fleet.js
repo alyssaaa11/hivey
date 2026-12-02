@@ -342,6 +342,7 @@ function renderBoard() {
     return g.length ? `<div class="section"><h2>${t} <span>· ${g.length}</span></h2><div class="grid">${g.map(card).join('')}</div></div>` : '';
   }).join('') + (other.length ? `<div class="section"><h2>Other · ${other.length}</h2><div class="grid">${other.map(card).join('')}</div></div>` : '')
     : '<div class="empty">No agent matches.</div>';
+  $('#board').insertAdjacentHTML('beforeend', '<div class="bhint">click a card to open its agent in hivey · ⌘R refreshes</div>');
   wireActions($('#board'));
 }
 // ---------------------------------------------------------------- tasks: what you started
@@ -761,7 +762,7 @@ function renderRoom() {
         <div class="wall right" data-wall="right">${right.map(cluster).join('')}</div>
       </div>
       ${here.length ? '' : `<div class="nobody">${tasksMode ? `Nothing you started in the last ${taskDays === 1 ? '24 hours' : taskDays + ' days'}. Try 3 or 7 days.` : `No ${ui.roomTab} agents`}</div>`}
-      <div class="rhint">${tasksMode ? 'click a task to see it in the middle · double-click to open its agent in hivey · drag' : 'drag a card to pin it on a wall · drag'} elsewhere to look around · wheel to move closer · double-click the floor to reset</div>
+      <div class="rhint">${tasksMode ? 'click a task to see it in the middle · double-click to open its agent in hivey · drag' : 'drag a card to pin it on a wall · drag'} elsewhere to look around · wheel to move closer · double-click the floor to reset · ⌘R refreshes</div>
     </div>`;
   if (pick && roomShown !== pick.id) sayIt(pick);
   if (!pick) voice?.pause();

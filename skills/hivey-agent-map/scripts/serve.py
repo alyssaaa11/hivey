@@ -32,6 +32,8 @@ trigger them:
                             {"id", "action": "approve" | "deny"} answers what it waits for (a permission
                             prompt: Enter / Esc; a question in its reply: a short typed yes or no),
                             {"action": "job-board"} starts hivey-job-creator's job board server,
+                            {"id": "outside/<pid>", "action": "adopt"} moves a Claude Code session from a plain
+                            terminal tab into the current hivey session (message: {"pane", "text"}),
                             {"action": "stop-session", "session": "<name>"} stops a non-default session (all
                             its agents) and closes its terminal windows, or
                             {"id": "wN:p1" | "<session>/wN:p1", "action": "focus" | "compact" | "clear"} for a desk on the
@@ -825,6 +827,71 @@ def new_session(exe: str, sock: str | None, desk: dict) -> tuple[bool, str]:
     return True, f"started a fresh {base} session in a new tab of its space"
 
 
+# hivey: the flags of an outside Claude Code session carried into hivey when it moves (simple ones only)
+ADOPT_FLAGS = {"--dangerously-skip-permissions": 0, "--chrome": 0, "--model": 1, "--permission-mode": 1}
+UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def adopt_outside(exe: str, desk: dict) -> tuple[bool, str | dict]:
+    """Move a Claude Code session from a plain terminal tab into the current hivey session: check it is still
+    the same live session (~/.claude/sessions/<pid>.json), end it there (SIGTERM; its log is already on disk),
+    then resume the conversation in a new workspace in its folder. Returns {"pane", "text"}."""
+    try:
+        pid = int(desk.get("pid") or 0)
+    except (TypeError, ValueError):
+        pid = 0
+    session, folder = str(desk.get("session") or ""), str(desk.get("folder") or "")
+    if pid <= 1 or not UUID.match(session) or not os.path.isdir(folder):
+        return False, "this session can't be moved (no session id or folder)"
+    try:
+        live = json.loads((Path.home() / ".claude/sessions" / f"{pid}.json").read_text())
+    except (OSError, ValueError):
+        live = {}
+    if live.get("sessionId") != session or not pid_alive(pid):
+        return False, "that session is no longer running in its terminal; refresh the fleet (⌘R)"
+    if live.get("status") == "busy":
+        return False, "it is working right now; move it when it is idle"
+    args = (subprocess.run(["ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout or "").split()
+    flags, i = [], 0
+    while i < len(args):
+        n = ADOPT_FLAGS.get(args[i])
+        if n is not None and i + n < len(args):
+            flags += args[i:i + n + 1]
+            i += n
+        i += 1
+    try:
+        os.kill(pid, 15)
+    except OSError as e:
+        return False, f"could not close it in its terminal: {e}"
+    for _ in range(40):
+        if not pid_alive(pid):
+            break
+        time.sleep(0.2)
+    else:
+        return False, "it did not close in its terminal; quit it there (/exit) and try again"
+    label = (Path(folder).name or "chat")[:40]
+    p = hv(exe, None, "workspace", "create", "--cwd", folder, "--label", label, "--focus", timeout=20)
+    try:
+        pane = json.loads(p.stdout)["result"]["root_pane"]["pane_id"]
+    except (ValueError, KeyError, TypeError):
+        return False, f"closed it in its terminal, but hivey could not open a workspace: {(p.stderr or p.stdout).strip()[-200:]}"
+    cmd = shlex.join(["claude", "--resume", session, *flags])
+    r = hv(exe, None, "pane", "run", pane, cmd, timeout=20)
+    if r.returncode != 0:
+        return False, f"opened {pane} but could not start Claude there: {(r.stderr or r.stdout).strip()[-200:]}"
+    return True, {"pane": pane, "text": f"moved into hivey ({label}, {pane})"}
+
+
 def fleet_action(desk_id: str, action: str, session: str = "", path: str = "", text: str = "",
                  extra: dict | None = None) -> tuple[bool, str | dict]:
     if action == "session":
@@ -850,6 +917,8 @@ def fleet_action(desk_id: str, action: str, session: str = "", path: str = "", t
                 (False, "runs outside hivey; could not find its terminal tab")
         if action == "wiki":
             return open_wiki_page(desk, path)
+        if action == "adopt":  # hivey: move it into hivey (it closes in its tab and resumes in a new workspace)
+            return adopt_outside(exe, desk)
         return False, "it runs outside hivey, so only opening its terminal works; start it in hivey for the rest"
     pane = (desk or {}).get("pane") or ""
     if not desk or not PANE.match(pane):
