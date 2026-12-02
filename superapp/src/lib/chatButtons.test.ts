@@ -1,0 +1,33 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { DEFAULT_CHAT_BUTTONS, loadChatButtons } from "./chatButtons";
+
+const store = new Map<string, string>();
+globalThis.localStorage = {
+  getItem: (k: string) => store.get(k) ?? null,
+  setItem: (k: string, v: string) => void store.set(k, v),
+  removeItem: (k: string) => void store.delete(k),
+} as Storage;
+
+describe("loadChatButtons", () => {
+  beforeEach(() => store.clear());
+
+  it("has Explain better in place of the Advisor picker by default", () => {
+    expect(DEFAULT_CHAT_BUTTONS.map((b) => b.id)).toEqual(["status", "compact", "clear", "explain"]);
+  });
+
+  it("turns a saved Advisor picker into Explain better, in the same place", () => {
+    store.set("superapp.chatButtons.v1", JSON.stringify([
+      { id: "advisor", label: "🧠 Advisor…", kind: "advisor" },
+      { id: "status", label: "📋 Status", kind: "prompt", prompt: "s" },
+    ]));
+    expect(loadChatButtons().map((b) => b.id)).toEqual(["explain", "status"]);
+  });
+
+  it("drops the Advisor picker when Explain better is already there", () => {
+    store.set("superapp.chatButtons.v1", JSON.stringify([
+      { id: "explain", label: "Mine", kind: "prompt", prompt: "e" },
+      { id: "advisor", label: "🧠 Advisor…", kind: "advisor" },
+    ]));
+    expect(loadChatButtons().map((b) => b.label)).toEqual(["Mine"]);
+  });
+});

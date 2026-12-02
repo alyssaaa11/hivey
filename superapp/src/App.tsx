@@ -285,8 +285,8 @@ function ContextMeter({ context }: { context?: { used: number; window: number } 
 }
 
 /** The chat's one-click buttons (⚙ Settings → Chat buttons): prompt buttons send their text like a typed
- *  message; the Claude Code commands /compact, /clear (two clicks: it wipes the conversation) and
- *  /advisor <model|off> are typed into its pane and only show for Claude agents. Compact and clear wait until it is idle. */
+ *  message; the Claude Code commands /compact and /clear (two clicks: it wipes the conversation)
+ *  are typed into its pane and only show for Claude agents. Compact and clear wait until it is idle. */
 function AgentCommands({ a, onNote, send }: { a: AgentChat; onNote: (n: string | null) => void; send: (t: string) => void }) {
   const [armed, setArmed] = useState(false);
   const buttons = useChatButtons();
@@ -315,21 +315,11 @@ function AgentCommands({ a, onNote, send }: { a: AgentChat; onNote: (n: string |
             <button key={b.id} disabled={busy} title={busy ? "It is working: compact when it is idle" : "Summarize its conversation to free context (/compact)"}
               onClick={() => run("/compact", "compacting its conversation…")}>{b.label}</button>
           );
-        if (b.kind === "clear")
-          return (
-            <button key={b.id} disabled={busy} className={armed ? "danger" : ""} title={busy ? "It is working: clear when it is idle" : "Start its conversation fresh (/clear): click twice"}
-              onClick={() => { if (!armed) return setArmed(true); setArmed(false); run("/clear", "cleared: it starts fresh"); }}>
-              {armed ? "Click again to clear" : b.label}
-            </button>
-          );
         return (
-          <select key={b.id} value="" title="Let it consult a stronger model at key moments (/advisor)"
-            onChange={(e) => { const m = e.target.value; if (m) run(`/advisor ${m}`, m === "off" ? "advisor off" : `advisor: ${m}`); }}>
-            <option value="">{b.label}</option>
-            <option value="fable">Fable</option>
-            <option value="opus">Opus</option>
-            <option value="off">off</option>
-          </select>
+          <button key={b.id} disabled={busy} className={armed ? "danger" : ""} title={busy ? "It is working: clear when it is idle" : "Start its conversation fresh (/clear): click twice"}
+            onClick={() => { if (!armed) return setArmed(true); setArmed(false); run("/clear", "cleared: it starts fresh"); }}>
+            {armed ? "Click again to clear" : b.label}
+          </button>
         );
       })}
     </span>
@@ -360,7 +350,7 @@ function ChatButtonsCard() {
   return (
     <div className="settings-card chat-buttons">
       <h2>💬 Chat buttons</h2>
-      <p className="muted small">The buttons under an agent's chat, just above the message box. A prompt button sends its text to the agent like a message you typed. Compact, Clear and Advisor are Claude Code commands and only show on Claude agents.</p>
+      <p className="muted small">The buttons under an agent's chat, just above the message box. A prompt button sends its text to the agent like a message you typed. Compact and Clear are Claude Code commands and only show on Claude agents.</p>
       {list.map((b, i) => (
         <div key={b.id} className="cb-row">
           <input type="checkbox" title={b.hidden ? "Hidden: tick to show it" : "Shown: untick to hide it"} checked={!b.hidden} onChange={(e) => patch(b.id, { hidden: !e.target.checked })} />
@@ -368,7 +358,7 @@ function ChatButtonsCard() {
           {b.kind === "prompt" ? (
             <textarea className="cb-prompt" rows={2} value={b.prompt ?? ""} placeholder="The prompt it sends" onChange={(e) => patch(b.id, { prompt: e.target.value })} />
           ) : (
-            <span className="cb-prompt muted small">{b.kind === "advisor" ? "/advisor fable · opus · off" : `/${b.kind}`} (Claude Code command)</span>
+            <span className="cb-prompt muted small">/{b.kind} (Claude Code command)</span>
           )}
           <span className="cb-acts">
             <button title="Move up" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
@@ -384,7 +374,7 @@ function ChatButtonsCard() {
         <span className="cb-acts"><button className="primary" disabled={!name.trim() || !prompt.trim()} onClick={add}>Add</button></span>
       </div>
       <div className="set-row">
-        <span className="muted small">Back to Status, Compact, Clear and Advisor.</span>
+        <span className="muted small">Back to Status, Compact, Clear and Explain better.</span>
         <button onClick={() => resetChatButtons()}>Reset to defaults</button>
       </div>
     </div>
