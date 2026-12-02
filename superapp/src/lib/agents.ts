@@ -17,7 +17,11 @@ export interface Pane {
 }
 
 export interface AgentChat {
-  id: string; // pane id
+  id: string; // pane id; "<session>/<pane id>" for an agent of a named hivey session (the fleet's id too)
+  /** The pane id in its hivey session (id without the session), when that differs from id. */
+  paneId?: string;
+  /** The named hivey session it runs in; unset for the default session. */
+  hv?: string;
   group: string;
   title: string;
   cwd: string;
@@ -36,7 +40,7 @@ export interface AgentChat {
 const strip = (s: string) => s.replace(/^[^\p{L}\p{N}]+\s*/u, "").trim();
 const base = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
 
-export function agentChats(panes: Pane[], swarms: Swarm[]): AgentChat[] {
+export function agentChats(panes: Pane[], swarms: Swarm[], hv?: string): AgentChat[] {
   const byPane = new Map<string, { swarm: Swarm; key: string; role: string; queued: number }>();
   for (const s of swarms) for (const a of s.agents) if (a.pane_id) byPane.set(a.pane_id, { swarm: s, key: a.key, role: a.role, queued: a.queued });
   const out: AgentChat[] = [];
@@ -50,9 +54,11 @@ export function agentChats(panes: Pane[], swarms: Swarm[]): AgentChat[] {
     const title = reg
       ? reg.key
       : t.job || (p.terminal_title_stripped && p.terminal_title_stripped !== "Claude Code" ? p.terminal_title_stripped : "") || p.label || (p.display_agent ? strip(p.display_agent) : "") || `chat ${p.pane_id}`;
+    const group = reg?.swarm.slug ?? t.swarm ?? base(p.cwd ?? p.workspace_id ?? "other");
     out.push({
-      id: p.pane_id,
-      group: reg?.swarm.slug ?? t.swarm ?? base(p.cwd ?? p.workspace_id ?? "other"),
+      id: hv ? `${hv}/${p.pane_id}` : p.pane_id,
+      ...(hv ? { paneId: p.pane_id, hv } : {}),
+      group: hv ? `${group} · ${hv}` : group,
       title,
       cwd: p.cwd ?? reg?.swarm.root ?? "",
       session: p.agent_session?.value || undefined,

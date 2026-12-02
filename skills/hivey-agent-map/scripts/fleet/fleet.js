@@ -173,10 +173,12 @@ function openInApp(a, details = false) {
     return true;
   }
   if (!EMBED || !a.pane || a.asleep || a.outside) return false;
-  // the app only drives the default hivey session: an agent of another session opens in hivey on that
-  // session instead (the server focuses it there, opening a new terminal on it if none shows it)
-  if (a.hv_session && a.hv_session !== 'default') return false;
-  window.parent.postMessage({ hivey: 'open-agent', pane: a.pane, name: a.name, details }, '*');
+  // an agent of another hivey session: a terminal on that session first (only if none shows it), then the
+  // app opens its chat through that session
+  const hv = a.hv_session && a.hv_session !== 'default' ? a.hv_session : undefined;
+  if (hv) fetch('/hv-fleet-action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'session-ensure', session: hv }) })
+    .then(r => r.json()).then(j => { if (!j.ok) toast(j.message || `could not open session ${hv}`); }).catch(() => {});
+  window.parent.postMessage({ hivey: 'open-agent', pane: a.pane, name: a.name, details, ...(hv ? { hvSession: hv } : {}) }, '*');
   return true;
 }
 async function act(a, action) {

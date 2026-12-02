@@ -26,6 +26,7 @@ trigger them:
   POST /hv-fleet-say       {"id"} an MP3 of the agent saying what it wants (local Kokoro voice, `tts`)
   POST /hv-fleet-action    {"action": "session", "session": "<name>"} shows a hivey session in a terminal (a
                             new one if none shows it; `hivey session attach` starts a stopped session),
+                            {"action": "session-ensure", "session"} the same, but only when no terminal shows it,
                             {"id", "action": "read"} the bottom of its terminal (the chat window),
                             {"id", "action": "send", "text"} types a message into it and presses Enter,
                             {"id", "action": "approve" | "deny"} answers what it waits for (a permission
@@ -828,6 +829,13 @@ def fleet_action(desk_id: str, action: str, session: str = "", path: str = "", t
                  extra: dict | None = None) -> tuple[bool, str | dict]:
     if action == "session":
         return session_action(session)
+    if action == "session-ensure":  # the hivey app opens a chat of this session: a terminal on it, only if none shows it
+        if not SESSION_NAME.match(session or ""):
+            return False, "bad session name"
+        if client_ttys(session, only=True):
+            return True, f"session {session} is already open in a terminal"
+        return (True, f"opened a terminal on session {session}") if open_session_terminal(session) \
+            else (False, f"could not open a terminal on session {session}")
     if action == "stop-session":
         return stop_session(session)
     if action == "job-board":

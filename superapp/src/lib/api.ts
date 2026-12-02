@@ -58,13 +58,14 @@ export const api = {
     rich: boolean;
   }) => invoke<void>("claude_send", a),
   claudeStop: (chatId: string) => invoke<void>("claude_stop", { chatId }),
-  hiveyAgents: () => invoke<{ swarms: Swarm[] }>("hivey_agents"),
-  hiveySend: (swarm: string, agent: string, text: string, urgent = false) =>
-    invoke<string>("hivey_send", { swarm, agent, text, urgent }),
+  // session: a named hivey session (`hivey --session <name>`); left out, the default one
+  hiveyAgents: (session?: string) => invoke<{ swarms: Swarm[] }>("hivey_agents", { session }),
+  hiveySend: (swarm: string, agent: string, text: string, urgent = false, session?: string) =>
+    invoke<string>("hivey_send", { swarm, agent, text, urgent, session }),
   agentTranscript: (root: string, session: string | undefined, file: string | null, offset: number) =>
     invoke<TranscriptChunk>("agent_transcript", { root, session, file, offset }),
-  hiveyPanes: () => invoke<import("./agents").Pane[]>("hivey_panes"),
-  paneSend: (paneId: string, text: string) => invoke<void>("pane_send", { paneId, text }),
+  hiveyPanes: (session?: string) => invoke<import("./agents").Pane[]>("hivey_panes", { session }),
+  paneSend: (paneId: string, text: string, session?: string) => invoke<void>("pane_send", { paneId, text, session }),
   chatgptSend: (chatId: string, text: string, newChat: boolean, model?: string, effort?: string) =>
     invoke<ChatGptReply>("chatgpt_send", { chatId, text, newChat, model, effort }),
   chatgptReread: (chatId: string) => invoke<ChatGptReply>("chatgpt_reread", { chatId }),

@@ -264,10 +264,23 @@ fn expand_tilde(p: &str) -> String {
     p.to_string()
 }
 
-/// `hivey swarm list --json`.
-#[tauri::command]
-async fn hivey_agents() -> Result<Value, String> {
+/// `hivey [--session <name>]`: the default hivey session, or a named one (`hivey session list`).
+fn hivey_in(session: &Option<String>) -> Result<Command, String> {
     let mut c = cmd("hivey");
+    match session.as_deref().filter(|s| !s.is_empty() && *s != "default") {
+        Some(s) if valid_slug(s) => {
+            c.args(["--session", s]);
+        }
+        Some(_) => return Err("bad hivey session name".into()),
+        None => {}
+    }
+    Ok(c)
+}
+
+/// `hivey swarm list --json` (of a named hivey session when given).
+#[tauri::command]
+async fn hivey_agents(session: Option<String>) -> Result<Value, String> {
+    let mut c = hivey_in(&session)?;
     c.args(["swarm", "list", "--json"]);
     let o = run_cmd(c, Duration::from_secs(20)).await?;
     if o.code != 0 {
@@ -282,14 +295,14 @@ fn valid_slug(s: &str) -> bool {
 
 /// Sends a message to an agent through the hivey bus (`hivey msg send <swarm>/<agent>`).
 #[tauri::command]
-async fn hivey_send(swarm: String, agent: String, text: String, urgent: bool) -> Result<String, String> {
+async fn hivey_send(swarm: String, agent: String, text: String, urgent: bool, session: Option<String>) -> Result<String, String> {
     if !valid_slug(&swarm) || !valid_slug(&agent) {
         return Err("bad agent name".into());
     }
     if text.trim().is_empty() {
         return Err("empty message".into());
     }
-    let mut c = cmd("hivey");
+    let mut c = hivey_in(&session)?;
     c.args(["msg", "send", &format!("{swarm}/{agent}")]);
     if urgent {
         c.arg("--urgent");
@@ -319,8 +332,8 @@ fn agent_transcript(root: String, session: Option<String>, file: Option<String>,
 /// Every pane hivey runs (`hivey pane list`): one per agent chat, including side chats that
 /// aren't registered swarm agents, each with its Claude session id when known.
 #[tauri::command]
-async fn hivey_panes() -> Result<Value, String> {
-    let mut c = cmd("hivey");
+async fn hivey_panes(session: Option<String>) -> Result<Value, String> {
+    let mut c = hivey_in(&session)?;
     c.args(["pane", "list"]);
     let o = run_cmd(c, Duration::from_secs(20)).await?;
     if o.code != 0 {
@@ -333,14 +346,14 @@ async fn hivey_panes() -> Result<Value, String> {
 /// Types a message into a pane and presses Enter (`hivey pane run`), for side chats that the
 /// hivey bus can't address. Claude Code queues it if the chat is busy.
 #[tauri::command]
-async fn pane_send(pane_id: String, text: String) -> Result<(), String> {
+async fn pane_send(pane_id: String, text: String, session: Option<String>) -> Result<(), String> {
     if pane_id.is_empty() || pane_id.len() > 32 || !pane_id.chars().all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '_' || c == '-') {
         return Err("bad pane id".into());
     }
     if text.trim().is_empty() {
         return Err("empty message".into());
     }
-    let mut c = cmd("hivey");
+    let mut c = hivey_in(&session)?;
     c.args(["pane", "run", &pane_id, &text]);
     let o = run_cmd(c, Duration::from_secs(20)).await?;
     if o.code != 0 {

@@ -227,8 +227,8 @@ function AgentView({ a, detailsMode, openDetails }: { a: AgentChat; detailsMode:
   const send = (t: string) => {
     const done = () => setNote(a.swarm ? null : "sent to the pane");
     const fail = (e: unknown) => setNote(`not sent: ${e}`);
-    if (a.swarm && a.agentKey) api.hiveySend(a.swarm, a.agentKey, t).then(done, fail);
-    else api.paneSend(a.id, t).then(done, fail);
+    if (a.swarm && a.agentKey) api.hiveySend(a.swarm, a.agentKey, t, false, a.hv).then(done, fail);
+    else api.paneSend(a.paneId ?? a.id, t, a.hv).then(done, fail);
   };
 
   return (
@@ -299,7 +299,7 @@ function AgentCommands({ a, onNote, send }: { a: AgentChat; onNote: (n: string |
   const claude = !a.kind || a.kind === "claude"; // the commands are Claude Code's
   const busy = a.status === "working" || a.status === "blocked";
   const run = (cmd: string, done: string) =>
-    api.paneSend(a.id, cmd).then(() => onNote(done), (e) => onNote(`${cmd} failed: ${e}`));
+    api.paneSend(a.paneId ?? a.id, cmd, a.hv).then(() => onNote(done), (e) => onNote(`${cmd} failed: ${e}`));
   const shown = buttons.filter((b) => !b.hidden && (b.kind === "prompt" || claude));
   if (!shown.length) return null;
   return (
@@ -698,6 +698,19 @@ function useChatZoom() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+}
+
+// ---------- named hivey sessions the app reads (agents opened from the fleet) ----------
+
+const HV_SESSIONS_KEY = "superapp.hiveySessions.v1";
+const HV_SESSION = /^[\w-]{1,64}$/;
+function loadHvSessions(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(HV_SESSIONS_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((s): s is string => typeof s === "string" && HV_SESSION.test(s) && s !== "default") : [];
+  } catch {
+    return [];
+  }
 }
 
 // ---------- chat column width (drag its edges; double-click resets) ----------
@@ -1333,6 +1346,9 @@ export default function App() {
   }, [view]);
   const [swarms, setSwarms] = useState<Swarm[]>([]);
   const [panes, setPanes] = useState<Pane[]>([]);
+  // named hivey sessions whose agents you opened from the fleet: their chats are read through that session
+  const [extra, setExtra] = useState<Record<string, { panes: Pane[]; swarms: Swarm[] }>>({});
+  const hvSessions = useRef<string[]>(loadHvSessions());
   const [hiveyError, setHiveyError] = useState<string | null>(null);
   const [cgChats, setCgChats] = useState<Record<string, CgChat>>(loadCgChats);
   useChatZoom();
@@ -1422,6 +1438,12 @@ export default function App() {
       (e) => setHiveyError(String(e)),
     );
     api.hiveyPanes().then(setPanes, (e) => setHiveyError(String(e)));
+    for (const s of hvSessions.current) {
+      Promise.all([api.hiveyPanes(s), api.hiveyAgents(s)]).then(
+        ([p, r]) => setExtra((all) => ({ ...all, [s]: { panes: p, swarms: r.swarms ?? [] } })),
+        () => setExtra((all) => { const { [s]: _gone, ...rest } = all; return rest; }), // stopped: its chats leave
+      );
+    }
   }, []);
   useEffect(() => {
     refreshAgents();
@@ -1464,8 +1486,19 @@ export default function App() {
       }
       if (!d || d.hivey !== "open-agent" || typeof d.pane !== "string" || !d.pane) return;
       const name = typeof d.name === "string" ? d.name : undefined;
+      // An agent of a named hivey session: from now on its chats are read through that session. The fleet
+      // opened a terminal on the session if none showed it, so the app comes back to the front after it.
+      const hv = typeof d.hvSession === "string" && HV_SESSION.test(d.hvSession) ? d.hvSession : undefined;
+      if (hv) {
+        if (!hvSessions.current.includes(hv)) {
+          hvSessions.current = [...hvSessions.current, hv];
+          localStorage.setItem(HV_SESSIONS_KEY, JSON.stringify(hvSessions.current));
+        }
+        setTimeout(() => api.raiseMain().catch(() => {}), 1500);
+      }
+      const pane = hv ? `${hv}/${d.pane}` : d.pane;
       // Remember the fleet view it came from: it stays lit in the menu and "← back" returns to it.
-      setView((prev) => ({ type: "agent", pane: d.pane, name, details: d.details === true, from: prev?.type === "fleet" ? prev.v : prev?.type === "agent" ? prev.from : undefined }));
+      setView((prev) => ({ type: "agent", pane, name, details: d.details === true, from: prev?.type === "fleet" ? prev.v : prev?.type === "agent" ? prev.from : undefined }));
       refreshAgents();
     };
     window.addEventListener("message", onMessage);
@@ -1610,7 +1643,7 @@ export default function App() {
   // The busy chat that started first holds the app; the others wait in line.
   const cgFirst = Object.values(cgChats).filter((c) => c.busy).sort((a, b) => (a.since ?? 0) - (b.since ?? 0))[0]?.id;
   const active = view?.type === "claude" ? chats[view.id] : undefined;
-  const chatsOfAgents = agentChats(panes, swarms);
+  const chatsOfAgents = [...agentChats(panes, swarms), ...Object.entries(extra).flatMap(([s, v]) => agentChats(v.panes, v.swarms, s))];
   const activeAgent = view?.type === "agent" ? view.outside ?? chatsOfAgents.find((a) => a.id === view.pane) : undefined;
   // Details in its own window: when it is open, it follows the agent whose chat you open (opening a chat never opens it).
   const activeAgentId = activeAgent?.id;
