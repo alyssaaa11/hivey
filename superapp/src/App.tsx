@@ -239,6 +239,8 @@ function AgentView({ a, detailsMode, openDetails }: { a: AgentChat; detailsMode:
         <strong>{a.group} / {a.title}</strong>
         <span className={`badge ${a.status}`}>{a.status}</span>
         <span className="muted small">{a.kind ?? "agent"} · {a.outside ? "outside hivey" : a.main ? "swarm agent" : "side chat"} · {a.cwd}</span>
+        <button className="details-toggle" title={a.outside ? "Bring its terminal tab to the front" : "Open its terminal: only this agent in a new window, or hivey on it (Settings → Agent terminals)"}
+          onClick={() => { setNote("opening its terminal…"); api.agentTerminal(a.id).then((m) => setNote(m || null), (e) => setNote(`terminal: ${e}`)); }}>🖥️ Terminal</button>
         {detailsMode === "window" ? (
           <button className="details-toggle" onClick={() => api.detailsWindow(a.id).catch((err) => api.uiLog(`details window: ${err}`))} title="Its reports, last report, wiki and log, in their own window">ⓘ Details</button>
         ) : (
@@ -256,7 +258,7 @@ function AgentView({ a, detailsMode, openDetails }: { a: AgentChat; detailsMode:
         <ContextMeter context={chat.context} />
       </div>
       {a.outside ? (
-        <div className="muted small pad">It runs in a terminal outside hivey, so messages can't be sent from here: type in its terminal (🖥️ Terminal on its card).</div>
+        <div className="muted small pad">It runs in a terminal outside hivey, so messages can't be sent from here: type in its terminal (🖥️ Terminal above).</div>
       ) : (
       <Composer
         onSend={send}

@@ -87,6 +87,8 @@ export const api = {
   detailsWindow: (id: string, onlyIfOpen = false) => invoke<void>("details_window", { id, onlyIfOpen }),
   menuWindow: (open: boolean) => invoke<void>("menu_window", { open }),
   raiseMain: () => invoke<void>("raise_main"),
+  /** Opens the agent's terminal (as its 🖥️ Terminal on the fleet page does); id is its fleet desk id. */
+  agentTerminal: (id: string) => invoke<string>("agent_terminal", { id }),
 };
 
 export interface AppInfo {

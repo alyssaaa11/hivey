@@ -558,6 +558,30 @@ async fn fleet_settings(patch: Option<Value>) -> Result<Value, String> {
     serde_json::from_str(&o.stdout).map_err(|_| format!("the fleet server answered: {}", o.stdout.chars().take(200).collect::<String>()))
 }
 
+/// 🖥️ on an agent's chat: the fleet server opens its terminal, like 🖥️ Terminal on its fleet card (only
+/// this agent in a new window, or hivey on it, as Settings → Agent terminals says; for a session
+/// outside hivey, its terminal tab comes to the front). `id` is the fleet desk id.
+#[tauri::command]
+async fn agent_terminal(id: String) -> Result<String, String> {
+    let ok_id = !id.is_empty() && id.len() <= 160 && !id.chars().any(|c| c.is_control() || c == '"' || c == '\\');
+    if !ok_id {
+        return Err("bad agent id".into());
+    }
+    let base = fleet_url().await?;
+    let origin = base.trim_end_matches("/fleet/").to_string();
+    let body = serde_json::json!({ "id": id, "action": "terminal" }).to_string();
+    let mut c = cmd("curl");
+    c.args(["-s", "-m", "30", "-X", "POST", "-H", "Content-Type: application/json", "-H"])
+        .arg(format!("Origin: {origin}"))
+        .arg("--data-binary")
+        .arg(body)
+        .arg(format!("{origin}/hv-fleet-action"));
+    let o = run_cmd(c, Duration::from_secs(40)).await?;
+    let v: Value = serde_json::from_str(&o.stdout).map_err(|_| format!("the fleet server answered: {}", o.stdout.chars().take(200).collect::<String>()))?;
+    let msg = v["message"].as_str().unwrap_or("").to_string();
+    if v["ok"].as_bool() == Some(true) { Ok(msg) } else { Err(if msg.is_empty() { "could not open its terminal".into() } else { msg }) }
+}
+
 /// The desktop pets and the one in use (`hivey pet list --json`).
 #[tauri::command]
 async fn pet_list() -> Result<Value, String> {
@@ -1012,6 +1036,7 @@ pub fn run() {
             raise_main,
             details_window,
             fleet_settings,
+            agent_terminal,
             pet_list,
             pet_use
         ])
