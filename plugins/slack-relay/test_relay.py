@@ -291,6 +291,30 @@ class QuietMode(unittest.TestCase):
         self.assertIn("1 update while", self.slack.posted[0])
         self.assertIn("posted directly", self.slack.posted[0])
 
+    def test_holds_while_the_human_is_at_the_mac(self):
+        self.quiet = False
+        here = [True]
+        self.relay.here = lambda: here[0]
+        self.agent_reports("which option?")
+        self.relay.step()
+        self.assertEqual(self.slack.posted, [], "at the Mac: read in the app, not Slack")
+        here[0] = False  # stepped away
+        self.relay.step()
+        self.assertEqual(len(self.slack.posted), 1)
+        self.assertTrue(self.slack.posted[0].startswith("🖥 *While you were at the Mac: 1 update"))
+        self.assertIn("which option?", self.slack.posted[0])
+        self.agent_reports("done")
+        self.relay.step()
+        self.assertIn("done", self.slack.posted[-1], "away: posts go straight to Slack")
+
+    def test_at_the_mac_but_talking_in_slack_posts_at_once(self):
+        self.quiet = False
+        self.relay.here = lambda: True
+        self.slack.inbox.append({"ts": "1.000000", "text": "@scout status?"})
+        self.agent_reports("all good")
+        self.relay.step()
+        self.assertIn("all good", self.slack.posted[-1])
+
     def test_catch_up_is_bounded(self):
         message = relay.format_catch_up([f"line {n}" for n in range(100)])
         self.assertIn("100 updates", message)

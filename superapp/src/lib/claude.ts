@@ -29,6 +29,78 @@ type Any = any;
 let counter = 0;
 const localId = (p: string) => `${p}-${Date.now().toString(36)}-${(counter++).toString(36)}`;
 
+/** Shell words of a command (enough for `hivey msg send`: quotes, escapes, $'…', a heredoc). */
+function shellWords(cmd: string): string[] {
+  const here = cmd.match(/"\$\(cat <<-?\s*'?(\w+)'?\n([\s\S]*?)\n\s*\1\s*\)"/);
+  const HD = "\u0000HEREDOC\u0000";
+  if (here) cmd = cmd.replace(here[0], HD);
+  const out: string[] = [];
+  let cur = "";
+  let started = false;
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (/\s/.test(c)) {
+      if (started) out.push(cur);
+      cur = "";
+      started = false;
+    } else if (c === "'" ) {
+      const end = cmd.indexOf("'", i + 1);
+      cur += cmd.slice(i + 1, end < 0 ? undefined : end);
+      i = end < 0 ? cmd.length : end;
+      started = true;
+    } else if (c === "$" && cmd[i + 1] === "'") {
+      let j = i + 2;
+      for (; j < cmd.length && cmd[j] !== "'"; j++) {
+        if (cmd[j] === "\\" && j + 1 < cmd.length) {
+          const n = cmd[++j];
+          cur += n === "n" ? "\n" : n === "t" ? "\t" : n;
+        } else cur += cmd[j];
+      }
+      i = j;
+      started = true;
+    } else if (c === '"') {
+      let j = i + 1;
+      for (; j < cmd.length && cmd[j] !== '"'; j++) {
+        if (cmd[j] === "\\" && '"\\$`'.includes(cmd[j + 1] ?? "")) cur += cmd[++j];
+        else cur += cmd[j];
+      }
+      i = j;
+      started = true;
+    } else if (c === "\\" && i + 1 < cmd.length) {
+      cur += cmd[++i];
+      started = true;
+    } else if (!started && /[;&|]/.test(c)) {
+      out.push(c);
+    } else {
+      cur += c;
+      started = true;
+    }
+  }
+  if (started) out.push(cur);
+  return here ? out.map((w) => w.replace(HD, here[2])) : out;
+}
+
+/** The text an agent sends the human with `hivey msg send human "…"`, or null. The app shows it
+ *  as the agent's reply, so a question asked "on Slack" can be answered in its chat with a click. */
+export function messageToHuman(command: string): string | null {
+  const words = shellWords(command);
+  for (let i = 0; i + 3 < words.length; i++) {
+    if (!/(^|\/)hivey$/.test(words[i]) || words[i + 1] !== "msg" || words[i + 2] !== "send") continue;
+    const args: string[] = [];
+    let to = "";
+    for (let j = i + 3; j < words.length && !/^[;&|]$/.test(words[j]); j++) {
+      const w = words[j];
+      if (w === "--") continue;
+      if (["--reply-to", "--swarm", "--from"].includes(w)) j++;
+      else if (w.startsWith("--")) continue;
+      else if (!to) to = w;
+      else args.push(w);
+    }
+    if ((to === "human" || to === "@human") && args.length) return args.join(" ");
+  }
+  return null;
+}
+
 function toBlocks(content: Any): Block[] {
   if (typeof content === "string") return content ? [{ kind: "text", text: content }] : [];
   if (!Array.isArray(content)) return [];
@@ -36,7 +108,11 @@ function toBlocks(content: Any): Block[] {
   for (const b of content) {
     if (b?.type === "text" && b.text) out.push({ kind: "text", text: b.text });
     else if (b?.type === "thinking" && b.thinking) out.push({ kind: "thinking", text: b.thinking });
-    else if (b?.type === "tool_use") out.push({ kind: "tool", id: b.id, name: b.name, input: b.input ?? {} });
+    else if (b?.type === "tool_use") {
+      out.push({ kind: "tool", id: b.id, name: b.name, input: b.input ?? {} });
+      const said = b.name === "Bash" && typeof b.input?.command === "string" ? messageToHuman(b.input.command) : null;
+      if (said) out.push({ kind: "text", text: said });
+    }
   }
   return out;
 }

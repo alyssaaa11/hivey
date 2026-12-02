@@ -14,4 +14,6 @@ the user one-click answers:
 - **When you need a specific reply**, quote it: `reply "yes, no health articles"`. It becomes a button.
 - **For a yes-or-no decision**, end with the direct question: `Should I push the fix?` It gets Yes / No buttons.
 - Tables, Mermaid diagrams and charts render too; use them when they say it faster than prose.
+- **Messages to the user** (`hivey msg send human "…"`) follow the same shape: the app shows them in
+  your chat with the same buttons, and they only reach Slack once the user has left the Mac.
 - Keep the `DONE: <3 words max>` line last when your instructions ask for it; it shows as a status chip.

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { applyEvent, applyLines, cleanUserText, type Chat } from "./claude";
+import { applyEvent, applyLines, cleanUserText, messageToHuman, type Chat } from "./claude";
 import { findMedia, normalizeLocal } from "./media";
 
 const empty: Chat = { messages: [] };
@@ -105,5 +105,18 @@ describe("fleet desks", () => {
     const id = `c${(1_790_000_000_000).toString(36)}abcd`;
     const [d] = buildDesks([], [{ id, title: "Old", turns: [{ role: "user", text: "hi" }] }]);
     expect(d.you_at).toBe(new Date(1_790_000_000_000).toISOString());
+  });
+});
+
+describe("messageToHuman", () => {
+  it("reads the text an agent sends the human", () => {
+    expect(messageToHuman(`hivey msg send human "Which one?\n1. **A.** x"`)).toBe("Which one?\n1. **A.** x");
+    expect(messageToHuman(`cd /x && hivey msg send human --urgent 'Should I push?'`)).toBe("Should I push?");
+    expect(messageToHuman(`hivey msg send human "$(cat <<'EOF'\nline one\nline "two"\nEOF\n)"`)).toBe('line one\nline "two"');
+    expect(messageToHuman(`hivey msg send human "say \\"hi\\"" --fyi`)).toBe('say "hi"');
+  });
+  it("ignores messages to agents and other commands", () => {
+    expect(messageToHuman(`hivey msg send scout "go"`)).toBeNull();
+    expect(messageToHuman(`hivey msg inbox`)).toBeNull();
   });
 });
