@@ -745,6 +745,11 @@ fn print_swarm(swarm: &Value) {
 
 pub(super) fn run_msg_command(args: &[String]) -> std::io::Result<i32> {
     let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();
+    // `--` ends the options: what follows is message text, kept as is (the app sends `-- <text>`).
+    let literal: Vec<String> = match rest.iter().position(|arg| arg == "--") {
+        Some(at) => rest.split_off(at).into_iter().skip(1).collect(),
+        None => Vec::new(),
+    };
     if let Some(sub) = args.first().filter(|_| wants_help(&rest)) {
         println!("{}", sub_help(MSG_HELP, "hivey msg", sub));
         return Ok(0);
@@ -787,6 +792,8 @@ pub(super) fn run_msg_command(args: &[String]) -> std::io::Result<i32> {
             return Ok(2);
         }
     };
+    let first = first.or_else(|| literal.first().cloned());
+    rest.extend(literal);
     match args.first().map(String::as_str) {
         Some("send") if rest.len() >= 2 => {
             params["to"] = json!(first);
