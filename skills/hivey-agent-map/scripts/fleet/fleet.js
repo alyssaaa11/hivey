@@ -1582,7 +1582,9 @@ $('#bgpick').onchange = e => {
 };
 function renderAll() {
   if (!data) return;
-  agents = (data.agents || []).filter(a => !deletedChats.has(a.id));
+  // an agent in a named hivey session (not the default one) says so: "ceo · jose" next to the default session's "ceo"
+  agents = (data.agents || []).filter(a => !deletedChats.has(a.id))
+    .map(a => a.hv_session && a.hv_session !== 'default' ? { ...a, name: `${a.name} · ${a.hv_session}` } : a);
   if (DETAILS_ONLY) return renderDetailsOnly();
   showPageBg();
   renderHeader();
