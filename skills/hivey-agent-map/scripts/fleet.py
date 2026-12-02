@@ -1051,17 +1051,21 @@ def write(data: dict) -> None:
     data = drop_deleted_chats(data)
     OUT.mkdir(parents=True, exist_ok=True)
     assets = SCRIPTS / "fleet"  # the page and its modules (Three.js, post-processing, the ship)
-    for src in assets.rglob("*"):
+    rev = hashlib.sha1()  # the page's own files: an open page that loaded older ones reloads itself (fleet.js poll)
+    for src in sorted(assets.rglob("*")):
         if not src.is_file() or src.name.startswith("."):
             continue
         rel = src.relative_to(assets)
         blob = src.read_bytes()
         if rel.suffix == ".b64":  # binary models travel base64 (skills install text files)
             rel, blob = rel.with_suffix(""), base64.b64decode(blob)
+        if rel.suffix in (".js", ".html", ".css"):
+            rev.update(rel.as_posix().encode() + blob)
         dst = OUT / ("index.html" if rel.as_posix() == "fleet.html" else rel)
         if not dst.is_file() or dst.read_bytes() != blob:
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(blob)
+    data = {**data, "page_rev": rev.hexdigest()[:12]}
     tmp = OUT / "fleet.json.tmp"
     tmp.write_text(json.dumps(data, ensure_ascii=False))
     os.replace(tmp, OUT / "fleet.json")

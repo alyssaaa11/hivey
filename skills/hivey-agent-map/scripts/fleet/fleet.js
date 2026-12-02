@@ -1973,11 +1973,14 @@ function fitJobs() {
 addEventListener('resize', fitJobs);
 // the health banner grows and shrinks (opening "more to check", a new poll): refit the jobs frame under it
 if (window.ResizeObserver) new ResizeObserver(fitJobs).observe($('#jobhealth'));
+let pageRev = null;
 async function poll() {
   try {
     if (fleet.ready) await fleet.ready.catch(() => {});
     const r = await fetch('./fleet.json?ts=' + Date.now(), { cache: 'no-store' });
     const j = await r.json();
+    // the page's files changed since it loaded (a hivey update): reload to run the new ones
+    if (j.page_rev) { if (!pageRev) pageRev = j.page_rev; else if (j.page_rev !== pageRev) { location.reload(); return; } }
     if (j.generated !== lastGenerated) {
       lastGenerated = j.generated; data = j;
       if (refreshing && Date.parse(j.generated) > refreshing) { refreshing = false; $('#refresh').innerHTML = '⟳'; toast('Fleet updated'); }
