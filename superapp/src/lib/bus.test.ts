@@ -23,4 +23,12 @@ describe("parseBus", () => {
     expect(parseBus("what about [hivey] later?")).toBeNull();
     expect(parseBus("plain question")).toBeNull();
   });
+  it("keeps a leftover prompt-box draft in front of the header as your words", () => {
+    const got = parseBus("yes restart it[Image #1][hivey] from human [m1796202782827-1]: Yes, go ahead." + FOOT)!;
+    expect(got.map((m) => m.text)).toEqual(["yes restart it", "Yes, go ahead."]);
+    expect(got.every(fromYou)).toBe(true);
+  });
+  it("still ignores ordinary text that only mentions [hivey]", () => {
+    expect(parseBus("what does [hivey] do?")).toBeNull();
+  });
 });
