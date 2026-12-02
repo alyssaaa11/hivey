@@ -1,9 +1,7 @@
 -- "Update hivey": installs the newest hivey (hivey update + migrate), quits the running hivey app and
 -- opens ~/Applications/hivey.app again, so it runs the newest build.
--- Build: osacompile -o ~/Applications/"Update hivey.app" superapp/scripts/update-hivey.applescript, then copy
--- superapp/scripts/update-hivey.icns over its Contents/Resources/applet.icns, delete Contents/Resources/Assets.car and
--- the CFBundleIconName key of Contents/Info.plist (macOS shows Assets.car's script icon over applet.icns), then
--- re-sign: codesign --force --deep -s -
+-- Build: superapp/scripts/build-update-hivey.sh (compiles it to ~/Applications/"Update hivey.app" with the
+-- hivey icon).
 set hv to (POSIX path of (path to home folder)) & ".local/bin/hivey"
 set appPath to (POSIX path of (path to home folder)) & "Applications/hivey.app"
 display notification "Checking for a new hivey…" with title "Update hivey"
