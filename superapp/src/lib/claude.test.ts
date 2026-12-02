@@ -120,3 +120,15 @@ describe("messageToHuman", () => {
     expect(messageToHuman(`hivey msg inbox`)).toBeNull();
   });
 });
+
+describe("context", () => {
+  it("tracks the last reply's context use and the model's window", () => {
+    let c: Chat = { messages: [] };
+    c = applyEvent(c, { type: "assistant", message: { id: "a1", model: "claude-opus-5-5", content: [{ type: "text", text: "hi" }], usage: { input_tokens: 2, cache_read_input_tokens: 137280, cache_creation_input_tokens: 2550, output_tokens: 418 } } });
+    expect(c.context).toEqual({ used: 140250, window: 1_000_000 });
+    c = applyEvent(c, { type: "assistant", isSidechain: true, message: { id: "a2", model: "claude-haiku-5-5", content: [], usage: { input_tokens: 9 } } });
+    expect(c.context?.used).toBe(140250);
+    c = applyEvent(c, { type: "assistant", message: { id: "a3", model: "claude-haiku-5-5", content: [], usage: { input_tokens: 1000 } } });
+    expect(c.context).toEqual({ used: 1000, window: 200_000 });
+  });
+});

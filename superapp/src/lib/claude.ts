@@ -21,6 +21,22 @@ export interface Chat {
   costUsd?: number;
   busy?: boolean;
   error?: string;
+  /** Tokens in its context after the last reply, and the model's window (from the log's usage). */
+  context?: { used: number; window: number };
+}
+
+/** The context window of a Claude model: 1M for Opus, Sonnet and Fable (Claude Code's default for
+ *  them; sessions here auto-compact near 1M), 200k for Haiku and older models. */
+export function contextWindow(model: string): number {
+  if (/\[1m\]/i.test(model)) return 1_000_000;
+  if (/haiku|claude-3|claude-2/i.test(model)) return 200_000;
+  return 1_000_000;
+}
+
+/** Tokens a reply's usage puts in the context (prompt incl. cache, plus what it wrote). */
+export function contextUsed(u: Any): number {
+  const n = (v: unknown) => (typeof v === "number" ? v : 0);
+  return n(u?.input_tokens) + n(u?.cache_read_input_tokens) + n(u?.cache_creation_input_tokens) + n(u?.output_tokens);
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -199,6 +215,10 @@ export function applyEvent(chat: Chat, ev: Any): Chat {
 
     case "assistant": {
       const m = ev.message ?? {};
+      if (m.usage && !ev.isSidechain && typeof m.model === "string" && m.model !== "<synthetic>") {
+        const used = contextUsed(m.usage);
+        if (used > 0) next.context = { used, window: contextWindow(m.model) };
+      }
       const blocks = toBlocks(m.content);
       const id = m.id ?? localId("a");
       const found = replaceLast(

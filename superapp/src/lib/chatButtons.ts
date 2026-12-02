@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-/** The one-click buttons at the top of an agent's chat (⚙ Settings → Chat buttons).
+/** The one-click buttons under an agent's chat, just above the message box (⚙ Settings → Chat buttons).
  *  Built-ins run a Claude Code command (compact, clear, advisor); prompt buttons send their text
  *  to the agent like a typed message. Each can be hidden; prompt buttons can be edited, added, removed. */
 export interface ChatButton {

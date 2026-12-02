@@ -239,7 +239,6 @@ function AgentView({ a, detailsMode, openDetails }: { a: AgentChat; detailsMode:
         <strong>{a.group} / {a.title}</strong>
         <span className={`badge ${a.status}`}>{a.status}</span>
         <span className="muted small">{a.kind ?? "agent"} · {a.outside ? "outside hivey" : a.main ? "swarm agent" : "side chat"} · {a.cwd}</span>
-        <AgentCommands a={a} onNote={setNote} send={send} />
         {detailsMode === "window" ? (
           <button className="details-toggle" onClick={() => api.detailsWindow(a.id).catch((err) => api.uiLog(`details window: ${err}`))} title="Its reports, last report, wiki and log, in their own window">ⓘ Details</button>
         ) : (
@@ -252,6 +251,10 @@ function AgentView({ a, detailsMode, openDetails }: { a: AgentChat; detailsMode:
         <Conversation messages={chat.messages} label={a.title} onReply={a.outside ? undefined : send} />
         {note && <div className="muted small">{note}</div>}
       </div>
+      <div className="chat-actions">
+        <AgentCommands a={a} onNote={setNote} send={send} />
+        <ContextMeter context={chat.context} />
+      </div>
       {a.outside ? (
         <div className="muted small pad">It runs in a terminal outside hivey, so messages can't be sent from here: type in its terminal (🖥️ Terminal on its card).</div>
       ) : (
@@ -263,6 +266,21 @@ function AgentView({ a, detailsMode, openDetails }: { a: AgentChat; detailsMode:
     </div>
     {detailsMode !== "window" && showDetails && <AgentDetails id={a.id} />}
     </div>
+  );
+}
+
+/** How full its context is: tokens used of the model's window, from its session log's last reply. */
+function ContextMeter({ context }: { context?: { used: number; window: number } }) {
+  if (!context) return null;
+  const k = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0)}M` : `${Math.round(n / 1000)}k`);
+  const pct = Math.min(100, Math.round((context.used / context.window) * 100));
+  const left = 100 - pct;
+  const level = left <= 10 ? "low" : left <= 25 ? "mid" : "ok";
+  return (
+    <span className={`context-meter ${level}`} title={`${context.used.toLocaleString()} of ${context.window.toLocaleString()} tokens in its context. Compact to free it.`}>
+      <span className="cm-bar"><span style={{ width: `${pct}%` }} /></span>
+      <span className="cm-text">{left}% context left · {k(context.used)} / {k(context.window)}</span>
+    </span>
   );
 }
 
@@ -318,7 +336,7 @@ function AgentCommands({ a, onNote, send }: { a: AgentChat; onNote: (n: string |
   );
 }
 
-/** ⚙ Settings → Chat buttons: show or hide each button at the top of an agent's chat, rename it, reorder,
+/** ⚙ Settings → Chat buttons: show or hide each button under an agent's chat, rename it, reorder,
  *  and add your own: a name and the prompt it sends. */
 function ChatButtonsCard() {
   const list = useChatButtons();
@@ -342,7 +360,7 @@ function ChatButtonsCard() {
   return (
     <div className="settings-card chat-buttons">
       <h2>💬 Chat buttons</h2>
-      <p className="muted small">The buttons at the top of an agent's chat. A prompt button sends its text to the agent like a message you typed. Compact, Clear and Advisor are Claude Code commands and only show on Claude agents.</p>
+      <p className="muted small">The buttons under an agent's chat, just above the message box. A prompt button sends its text to the agent like a message you typed. Compact, Clear and Advisor are Claude Code commands and only show on Claude agents.</p>
       {list.map((b, i) => (
         <div key={b.id} className="cb-row">
           <input type="checkbox" title={b.hidden ? "Hidden: tick to show it" : "Shown: untick to hide it"} checked={!b.hidden} onChange={(e) => patch(b.id, { hidden: !e.target.checked })} />
