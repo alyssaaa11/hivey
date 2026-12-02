@@ -502,3 +502,11 @@ body.resizing-chat iframe { pointer-events: none; }
 .quick-replies button { padding: 7px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600; background: rgba(245, 184, 61, .12); border: 1px solid rgba(245, 184, 61, .55); color: #ffe2a3; text-align: left; }
 .quick-replies button:hover:not(:disabled) { background: var(--accent); color: #1a1405; }
 .quick-replies button.sent { background: var(--accent); color: #1a1405; opacity: 1; }
+
+/* ⚙ Settings → Chat buttons */
+.chat-buttons .cb-row { display: grid; grid-template-columns: auto 160px 1fr auto; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid rgba(255,255,255,.06); }
+.chat-buttons .cb-row:has(> .cb-name:first-child) { grid-template-columns: 160px 1fr auto; }
+.chat-buttons .cb-name, .chat-buttons textarea.cb-prompt { font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line, #2f3647); background: rgba(5,8,16,.6); color: inherit; min-width: 0; }
+.chat-buttons textarea.cb-prompt { resize: vertical; }
+.chat-buttons .cb-acts { display: inline-flex; gap: 4px; }
+.chat-buttons .cb-acts button { padding: 3px 8px; }

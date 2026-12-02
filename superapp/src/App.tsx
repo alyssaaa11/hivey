@@ -10,6 +10,7 @@ import { Lightbox } from "./render/Lightbox";
 import { showcase } from "./lib/showcase";
 import { buildDesks } from "./lib/desks";
 import { agentChats, type AgentChat, type Pane } from "./lib/agents";
+import { resetChatButtons, saveChatButtons, useChatButtons, type ChatButton } from "./lib/chatButtons";
 import { Markdown } from "./render/Markdown";
 import { MediaStrip } from "./render/Media";
 
@@ -238,7 +239,7 @@ function AgentView({ a, detailsMode, openDetails }: { a: AgentChat; detailsMode:
         <strong>{a.group} / {a.title}</strong>
         <span className={`badge ${a.status}`}>{a.status}</span>
         <span className="muted small">{a.kind ?? "agent"} · {a.outside ? "outside hivey" : a.main ? "swarm agent" : "side chat"} · {a.cwd}</span>
-        <AgentCommands a={a} onNote={setNote} />
+        <AgentCommands a={a} onNote={setNote} send={send} />
         {detailsMode === "window" ? (
           <button className="details-toggle" onClick={() => api.detailsWindow(a.id).catch((err) => api.uiLog(`details window: ${err}`))} title="Its reports, last report, wiki and log, in their own window">ⓘ Details</button>
         ) : (
@@ -265,35 +266,110 @@ function AgentView({ a, detailsMode, openDetails }: { a: AgentChat; detailsMode:
   );
 }
 
-/** One-click Claude Code commands for an agent, typed into its pane: /compact, /clear (two clicks: it wipes
- *  the conversation) and /advisor <model|off>. Compact and clear wait until the agent is idle. */
-function AgentCommands({ a, onNote }: { a: AgentChat; onNote: (n: string | null) => void }) {
+/** The chat's one-click buttons (⚙ Settings → Chat buttons): prompt buttons send their text like a typed
+ *  message; the Claude Code commands /compact, /clear (two clicks: it wipes the conversation) and
+ *  /advisor <model|off> are typed into its pane and only show for Claude agents. Compact and clear wait until it is idle. */
+function AgentCommands({ a, onNote, send }: { a: AgentChat; onNote: (n: string | null) => void; send: (t: string) => void }) {
   const [armed, setArmed] = useState(false);
+  const buttons = useChatButtons();
   useEffect(() => {
     if (!armed) return;
     const t = setTimeout(() => setArmed(false), 4000);
     return () => clearTimeout(t);
   }, [armed]);
-  if ((a.kind && a.kind !== "claude") || a.outside) return null; // the commands are Claude Code's, typed into a hivey pane
+  if (a.outside) return null; // a terminal outside hivey: nothing can be sent from here
+  const claude = !a.kind || a.kind === "claude"; // the commands are Claude Code's
   const busy = a.status === "working" || a.status === "blocked";
   const run = (cmd: string, done: string) =>
     api.paneSend(a.id, cmd).then(() => onNote(done), (e) => onNote(`${cmd} failed: ${e}`));
+  const shown = buttons.filter((b) => !b.hidden && (b.kind === "prompt" || claude));
+  if (!shown.length) return null;
   return (
     <span className="agent-cmds">
-      <button disabled={busy} title={busy ? "It is working: compact when it is idle" : "Summarize its conversation to free context (/compact)"}
-        onClick={() => run("/compact", "compacting its conversation…")}>🗜 Compact</button>
-      <button disabled={busy} className={armed ? "danger" : ""} title={busy ? "It is working: clear when it is idle" : "Start its conversation fresh (/clear): click twice"}
-        onClick={() => { if (!armed) return setArmed(true); setArmed(false); run("/clear", "cleared: it starts fresh"); }}>
-        🧹 {armed ? "Click again to clear" : "Clear"}
-      </button>
-      <select value="" title="Let it consult a stronger model at key moments (/advisor)"
-        onChange={(e) => { const m = e.target.value; if (m) run(`/advisor ${m}`, m === "off" ? "advisor off" : `advisor: ${m}`); }}>
-        <option value="">🧠 Advisor…</option>
-        <option value="fable">Fable</option>
-        <option value="opus">Opus</option>
-        <option value="off">off</option>
-      </select>
+      {shown.map((b) => {
+        if (b.kind === "prompt")
+          return (
+            <button key={b.id} title={`Send: ${b.prompt}`} disabled={!b.prompt?.trim()}
+              onClick={() => { send(b.prompt ?? ""); onNote(`sent: ${b.label}`); }}>{b.label}</button>
+          );
+        if (b.kind === "compact")
+          return (
+            <button key={b.id} disabled={busy} title={busy ? "It is working: compact when it is idle" : "Summarize its conversation to free context (/compact)"}
+              onClick={() => run("/compact", "compacting its conversation…")}>{b.label}</button>
+          );
+        if (b.kind === "clear")
+          return (
+            <button key={b.id} disabled={busy} className={armed ? "danger" : ""} title={busy ? "It is working: clear when it is idle" : "Start its conversation fresh (/clear): click twice"}
+              onClick={() => { if (!armed) return setArmed(true); setArmed(false); run("/clear", "cleared: it starts fresh"); }}>
+              {armed ? "Click again to clear" : b.label}
+            </button>
+          );
+        return (
+          <select key={b.id} value="" title="Let it consult a stronger model at key moments (/advisor)"
+            onChange={(e) => { const m = e.target.value; if (m) run(`/advisor ${m}`, m === "off" ? "advisor off" : `advisor: ${m}`); }}>
+            <option value="">{b.label}</option>
+            <option value="fable">Fable</option>
+            <option value="opus">Opus</option>
+            <option value="off">off</option>
+          </select>
+        );
+      })}
     </span>
+  );
+}
+
+/** ⚙ Settings → Chat buttons: show or hide each button at the top of an agent's chat, rename it, reorder,
+ *  and add your own: a name and the prompt it sends. */
+function ChatButtonsCard() {
+  const list = useChatButtons();
+  const [name, setName] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const set = (next: ChatButton[]) => saveChatButtons(next);
+  const patch = (id: string, p: Partial<ChatButton>) => set(list.map((b) => (b.id === id ? { ...b, ...p } : b)));
+  const move = (i: number, d: number) => {
+    const j = i + d;
+    if (j < 0 || j >= list.length) return;
+    const next = [...list];
+    [next[i], next[j]] = [next[j], next[i]];
+    set(next);
+  };
+  const add = () => {
+    if (!name.trim() || !prompt.trim()) return;
+    set([...list, { id: `p${Date.now().toString(36)}`, label: name.trim(), kind: "prompt", prompt: prompt.trim() }]);
+    setName("");
+    setPrompt("");
+  };
+  return (
+    <div className="settings-card chat-buttons">
+      <h2>💬 Chat buttons</h2>
+      <p className="muted small">The buttons at the top of an agent's chat. A prompt button sends its text to the agent like a message you typed. Compact, Clear and Advisor are Claude Code commands and only show on Claude agents.</p>
+      {list.map((b, i) => (
+        <div key={b.id} className="cb-row">
+          <input type="checkbox" title={b.hidden ? "Hidden: tick to show it" : "Shown: untick to hide it"} checked={!b.hidden} onChange={(e) => patch(b.id, { hidden: !e.target.checked })} />
+          <input className="cb-name" value={b.label} maxLength={40} onChange={(e) => patch(b.id, { label: e.target.value })} onBlur={(e) => !e.target.value.trim() && patch(b.id, { label: "Button" })} />
+          {b.kind === "prompt" ? (
+            <textarea className="cb-prompt" rows={2} value={b.prompt ?? ""} placeholder="The prompt it sends" onChange={(e) => patch(b.id, { prompt: e.target.value })} />
+          ) : (
+            <span className="cb-prompt muted small">{b.kind === "advisor" ? "/advisor fable · opus · off" : `/${b.kind}`} (Claude Code command)</span>
+          )}
+          <span className="cb-acts">
+            <button title="Move up" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+            <button title="Move down" disabled={i === list.length - 1} onClick={() => move(i, 1)}>↓</button>
+            {b.kind === "prompt" && <button className="x" title="Remove this button" onClick={() => set(list.filter((x) => x.id !== b.id))}>×</button>}
+          </span>
+        </div>
+      ))}
+      <h3 className="bg-own">Add a button</h3>
+      <div className="cb-row">
+        <input className="cb-name" value={name} maxLength={40} placeholder="Name, e.g. 🧪 Run tests" onChange={(e) => setName(e.target.value)} />
+        <textarea className="cb-prompt" rows={2} value={prompt} placeholder="Prompt to send, e.g. Run the tests and tell me what fails." onChange={(e) => setPrompt(e.target.value)} />
+        <span className="cb-acts"><button className="primary" disabled={!name.trim() || !prompt.trim()} onClick={add}>Add</button></span>
+      </div>
+      <div className="set-row">
+        <span className="muted small">Back to Status, Compact, Clear and Advisor.</span>
+        <button onClick={() => resetChatButtons()}>Reset to defaults</button>
+      </div>
+    </div>
   );
 }
 
@@ -1027,6 +1103,7 @@ function SettingsView({ menuBg, setMenuBg, onDetailsMode, onBackgrounds, navHidd
         </div>
         <MenuItemsCard hidden={navHidden} setHidden={setNavHidden} />
         <ClaudeChatsCard />
+        <ChatButtonsCard />
         <BackgroundsCard menuBg={menuBg} setMenuBg={setMenuBg} onChange={onBackgrounds} />
         <PetCard />
         <FleetSettingsCards onDetailsMode={onDetailsMode} />
