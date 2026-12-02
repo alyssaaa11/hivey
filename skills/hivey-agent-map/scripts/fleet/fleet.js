@@ -908,6 +908,7 @@ function openDrawer(a) {
       <div style="margin-top:4px">${adviceBadge(a) || '<span class="badge">👍 keep</span>'} <span class="meta">${esc(s.advice_why)}</span></div></div></div>
     ${actionButtons(a)}
     <dl>
+      ${a.hv_session && a.hv_session !== 'default' ? `<dt>hivey session</dt><dd>${esc(a.hv_session)}</dd>` : ''}
       <dt>Current job</dt><dd>📌 ${esc(s.job)}</dd>
       ${(a.jobs || []).length ? `<dt>Jobs</dt><dd>${jobRows(a)}</dd>` : ''}
       ${(s.done || []).length ? `<dt>Achieved</dt><dd>${s.done.map(d => '✓ ' + esc(d)).join('<br>')}</dd>` : ''}
@@ -1582,9 +1583,12 @@ $('#bgpick').onchange = e => {
 };
 function renderAll() {
   if (!data) return;
-  // an agent in a named hivey session (not the default one) says so: "ceo · jose" next to the default session's "ceo"
-  agents = (data.agents || []).filter(a => !deletedChats.has(a.id))
-    .map(a => a.hv_session && a.hv_session !== 'default' ? { ...a, name: `${a.name} · ${a.hv_session}` } : a);
+  // the same name in more than one hivey session: the named session's agent says which ("ceo · jose" next to
+  // the default session's "ceo"); otherwise just the name, and its details card shows the session
+  agents = (data.agents || []).filter(a => !deletedChats.has(a.id));
+  const named = a => a.hv_session && a.hv_session !== 'default', sessionsOf = new Map();
+  agents.forEach(a => { const k = baseName(a); sessionsOf.set(k, new Set([...(sessionsOf.get(k) || []), a.hv_session || 'default'])); });
+  agents = agents.map(a => named(a) && sessionsOf.get(baseName(a)).size > 1 ? { ...a, name: `${a.name} · ${a.hv_session}` } : a);
   if (DETAILS_ONLY) return renderDetailsOnly();
   showPageBg();
   renderHeader();
