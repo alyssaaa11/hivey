@@ -173,6 +173,9 @@ function openInApp(a, details = false) {
     return true;
   }
   if (!EMBED || !a.pane || a.asleep || a.outside) return false;
+  // the app only drives the default hivey session: an agent of another session opens in hivey on that
+  // session instead (the server focuses it there, opening a new terminal on it if none shows it)
+  if (a.hv_session && a.hv_session !== 'default') return false;
   window.parent.postMessage({ hivey: 'open-agent', pane: a.pane, name: a.name, details }, '*');
   return true;
 }
