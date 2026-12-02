@@ -618,6 +618,17 @@ function FleetView({ v }: { v: string }) {
   useEffect(() => {
     api.fleetUrl().then(setBase, (e) => setError(String(e)));
   }, []);
+  // ⌘R reloads the page (it then reads every terminal again); inside the page its own ⌘R does the same
+  const [reloads, setReloads] = useState(0);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "r") return;
+      e.preventDefault();
+      setReloads((n) => n + 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const label = FLEET_VIEWS.find((f) => f.v === v)?.label ?? v;
   // Full view: the page drops its own header (embed=1); the left menu is the only menu.
   return (
@@ -627,7 +638,7 @@ function FleetView({ v }: { v: string }) {
       {base && (
         <>
           <BackButton floating />
-          <iframe key={v} className="fleet-frame" src={`${base}?view=${v}&embed=1`} title={`hivey ${label}`} onLoad={() => api.uiLog(`fleet page loaded: ${v}`)} />
+          <iframe key={`${v}-${reloads}`} className="fleet-frame" src={`${base}?view=${v}&embed=1`} title={`hivey ${label}`} onLoad={() => api.uiLog(`fleet page loaded: ${v}`)} />
           <button className="fleet-open" title="Open this view in your browser" onClick={() => api.openExternal(`${base}?view=${v}`).catch(() => {})}>↗</button>
         </>
       )}

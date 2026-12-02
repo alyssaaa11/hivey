@@ -373,12 +373,14 @@ function myTasks(days = taskDays, auto = taskAuto) {
 const saidText = t => { const x = String(t || '').replace(/\[Image #\d+\]\s*/g, '🖼 ').replace(/\s+/g, ' ').trim(); return /^(🖼\s*)+$/.test(x) ? '🖼 an image' : x; };
 // the task in a few words: the title the agent wrote in the task log (`hivey task start`), else the one the model
 // wrote from your requests, else its current job (never your raw words)
-const taskTitle = t => t.a.task_log?.title || (t.mine && t.a.summary?.task) || t.a.summary?.job || t.a.name;
-const taskDone = t => t?.a?.task_log?.done_at ? `<div class="asked"><b>✅ Finished · ${esc(taskWhen(t.a.task_log.done_at))}</b>${esc(t.a.task_log.done || '')}</div>` : '';
+// a finish older than your latest request belongs to the task before it: the new one is still open
+const doneAt = t => { const fin = t?.a?.task_log?.done_at; return fin && !(t.mine && Date.parse(fin) < Date.parse(t.a.you_at || '')) ? fin : null; };
+const taskTitle = t => (doneAt(t) || !t.a.task_log?.done_at ? t.a.task_log?.title : null) || (t.mine && t.a.summary?.task) || t.a.summary?.job || t.a.name;
+const taskDone = t => doneAt(t) ? `<div class="asked"><b>✅ Finished · ${esc(taskWhen(t.a.task_log.done_at))}</b>${esc(t.a.task_log.done || '')}</div>` : '';
 // a task the agent finished (its `hivey task done`, or the DONE: words the hook logged) says so while
 // the agent is not on something else; otherwise the agent's state and when you asked
 function taskLabel(t) {
-  const a = t.a, fin = a.task_log?.done_at;
+  const a = t.a, fin = doneAt(t);
   if (fin && !a.asleep && !a.hibernated && a.status !== 'working' && tone(a) !== 'needs')
     return `✅ Finished · ${esc(taskWhen(fin))}`;
   return `${toneLabel(a)} · ${esc(taskWhen(t.at))}`;
@@ -2058,6 +2060,8 @@ $('#style').textContent = ui.toon ? '🎨 comic' : '✨ HD';
 let qTimer;
 $('#q').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(renderAll, 150); });
 addEventListener('keydown', e => {
+  // ⌘R / Ctrl+R: reload the page, which reads every terminal again right away (like opening it)
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'r') { e.preventDefault(); location.reload(); return; }
   if (e.target.id === 'chatin' && e.key === 'Escape') return closeChat();
   if (e.target.matches('input, textarea, select')) { if (e.key === 'Escape') { e.target.value = ''; e.target.blur(); renderAll(); } return; }
   if (e.key === '/') { e.preventDefault(); $('#q').focus(); }
