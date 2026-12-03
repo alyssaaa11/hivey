@@ -19,6 +19,9 @@ pub struct Chunk {
     /// True when `lines` starts over (new file, or the file shrank).
     pub reset: bool,
     pub lines: Vec<String>,
+    /// The question the agent is waiting on in its terminal (AskUserQuestion), from the
+    /// `hivey-ask-mirror.py` hook: Claude Code often logs it only once it is answered.
+    pub pending: Option<serde_json::Value>,
 }
 
 /// Claude Code names a project's folder after its path with every non-alphanumeric char as `-`.
@@ -56,7 +59,7 @@ pub fn read_new(dir: &Path, want: Option<&str>, file: Option<&str>, offset: u64,
         None => newest_jsonl(dir),
     };
     let Some(name) = name else {
-        return Ok(Chunk { file: None, offset: 0, reset: true, lines: vec![] });
+        return Ok(Chunk { file: None, offset: 0, reset: true, lines: vec![], pending: None });
     };
     let path = dir.join(&name);
     let mut f = File::open(&path).map_err(|e| e.to_string())?;
@@ -73,7 +76,19 @@ pub fn read_new(dir: &Path, want: Option<&str>, file: Option<&str>, offset: u64,
     if !same && lines.len() > tail {
         lines = lines.split_off(lines.len() - tail);
     }
-    Ok(Chunk { file: Some(name), offset: start + complete as u64, reset: !same, lines })
+    Ok(Chunk { file: Some(name), offset: start + complete as u64, reset: !same, lines, pending: None })
+}
+
+/// The open question the hook wrote for the session log `file` (`<stem>.jsonl`), if any.
+pub fn pending_question(questions: &Path, file: &str) -> Option<serde_json::Value> {
+    let stem = file.strip_suffix(".jsonl")?;
+    if stem.is_empty() || stem.contains(['/', '\\']) || stem.starts_with('.') {
+        return None;
+    }
+    let text = std::fs::read_to_string(questions.join(format!("{stem}.json"))).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    v.get("questions")?.as_array().filter(|q| !q.is_empty())?;
+    Some(v)
 }
 
 #[cfg(test)]
@@ -117,6 +132,20 @@ mod tests {
         // a session without its log yet reads nothing (not the newest, another conversation)
         assert_eq!(read_new(&dir, Some("fresh"), None, 0, 10).unwrap().file, None);
         assert_eq!(read_new(&dir, None, None, 0, 10).unwrap().file.as_deref(), Some("new.jsonl"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reads_the_pending_question_of_a_log() {
+        let dir = std::env::temp_dir().join(format!("superapp-test-q-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("abc.json"), r#"{"tool_use_id":"t1","questions":[{"question":"Pick?"}]}"#).unwrap();
+        std::fs::write(dir.join("empty.json"), r#"{"questions":[]}"#).unwrap();
+        let q = pending_question(&dir, "abc.jsonl").unwrap();
+        assert_eq!(q["tool_use_id"], "t1");
+        assert!(pending_question(&dir, "empty.jsonl").is_none());
+        assert!(pending_question(&dir, "none.jsonl").is_none());
+        assert!(pending_question(&dir, "../abc.jsonl").is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

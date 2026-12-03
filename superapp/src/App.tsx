@@ -13,6 +13,8 @@ import { agentChats, type AgentChat, type Pane } from "./lib/agents";
 import { resetChatButtons, saveChatButtons, useChatButtons, type ChatButton } from "./lib/chatButtons";
 import { Markdown } from "./render/Markdown";
 import { MediaStrip } from "./render/Media";
+import { QuestionCard } from "./render/QuestionCard";
+import { isAnswered, parsePending, type KeyStep, type PendingQuestion } from "./lib/questions";
 
 // ---------- persisted Claude chats ----------
 
@@ -197,12 +199,15 @@ function AgentView({ a, detailsMode, openDetails, onMoved }: { a: AgentChat; det
   const [showDetails, setShowDetails] = useState(!!openDetails); // only when asked for (ⓘ Details here or on its card)
   const [chat, setChat] = useState<Chat>({ messages: [] });
   const [note, setNote] = useState<string | null>(null);
+  // The question it waits on in its terminal (its log often gets it only once answered).
+  const [pendingRaw, setPendingRaw] = useState<PendingQuestion | null>(null);
   const pos = useRef<{ file: string | null; offset: number }>({ file: null, offset: 0 });
   const { ref, onScroll } = useAutoScroll(chat.messages);
 
   useEffect(() => {
     pos.current = { file: null, offset: 0 };
     setChat({ messages: [] });
+    setPendingRaw(null);
     let stop = false;
     const tick = async () => {
       try {
@@ -210,6 +215,8 @@ function AgentView({ a, detailsMode, openDetails, onMoved }: { a: AgentChat; det
         const r = await api.agentTranscript(a.cwd, a.session, pos.current.file, pos.current.offset);
         if (stop) return;
         pos.current = { file: r.file, offset: r.offset };
+        const p = parsePending(r.pending);
+        setPendingRaw((old) => (JSON.stringify(old) === JSON.stringify(p) ? old : p));
         if (r.reset) setChat(applyLines({ messages: [] }, r.lines));
         else if (r.lines.length) setChat((c) => applyLines(c, r.lines));
         setNote(r.file ? null : "No Claude Code session log for this chat yet.");
@@ -225,7 +232,23 @@ function AgentView({ a, detailsMode, openDetails, onMoved }: { a: AgentChat; det
     };
   }, [a.cwd, a.session]);
 
+  // Gone once the log has its answer (also after Esc in the terminal, which no hook reports).
+  const pending = pendingRaw && !isAnswered(pendingRaw, chat.messages) ? pendingRaw : null;
+  const answer = async (steps: KeyStep[]) => {
+    for (const s of steps) await api.paneKeys(a.paneId ?? a.id, s.keys, s.text, s.after, a.hv);
+  };
+  // While a question is open, Enter in its terminal would pick the highlighted option: typed
+  // text answers a lone single-select question, otherwise the composer waits.
+  const typedAnswer = pending && pending.questions.length === 1 && !pending.questions[0].multiSelect;
   const send = (t: string) => {
+    if (pending) {
+      if (!typedAnswer) return setNote("answer the question above first");
+      answer([{ keys: Array(pending.questions[0].options.length).fill("down"), text: t, after: ["enter"] }]).then(
+        () => setNote(null),
+        (e) => setNote(`not sent: ${e}`),
+      );
+      return;
+    }
     const done = () => setNote(a.swarm ? null : "sent to the pane");
     const fail = (e: unknown) => setNote(`not sent: ${e}`);
     if (a.swarm && a.agentKey) api.hiveySend(a.swarm, a.agentKey, t, false, a.hv).then(done, fail);
@@ -251,37 +274,40 @@ function AgentView({ a, detailsMode, openDetails, onMoved }: { a: AgentChat; det
       <ColumnHandles />
       <div className="scroll" ref={ref} onScroll={onScroll}>
         {a.kind && a.kind !== "claude" && <div className="muted">Rich transcripts are read from Claude Code session logs; this chat runs on {a.kind}.</div>}
-        <Conversation messages={chat.messages} label={a.title} onReply={a.outside ? undefined : send} />
+        <Conversation messages={chat.messages} label={a.title} onReply={a.outside || pending ? undefined : send} />
+        {pending && <QuestionCard key={pending.tool_use_id ?? JSON.stringify(pending.questions)} q={pending} label={a.title} onSend={a.outside ? undefined : answer} />}
         {note && <div className="muted small">{note}</div>}
       </div>
       <div className="chat-actions">
-        <AgentCommands a={a} onNote={setNote} send={send} />
+        {!pending && <AgentCommands a={a} onNote={setNote} send={send} />}
         <ContextMeter context={chat.context} />
       </div>
       {a.outside ? (
-        <div className="muted small pad outside-move">
+        <div className="outside-move">
           {moving === "ask" ? (
             <>
-              It closes in its terminal tab and continues here, in a new workspace of hivey, with the whole conversation.{" "}
-              <button className="details-toggle" onClick={() => {
+              <span>It closes in its terminal tab and continues here, in a new workspace of hivey, with the whole conversation.</span>
+              <button className="primary" onClick={() => {
                 setMoving("busy");
                 setNote("moving it into hivey…");
                 api.adoptOutside(a.id).then((pane) => { setNote(null); onMoved?.(pane); }, (e) => { setMoving(null); setNote(`not moved: ${e}`); });
-              }}>Move it</button>{" "}
-              <button className="details-toggle" onClick={() => setMoving(null)}>Cancel</button>
+              }}>Move it</button>
+              <button onClick={() => setMoving(null)}>Cancel</button>
             </>
           ) : (
             <>
-              It runs in a terminal outside hivey, so messages can't be sent from here.{" "}
-              <button className="details-toggle" disabled={moving === "busy" || a.status === "working"} title={a.status === "working" ? "It is working: move it when it is idle" : "Continue this chat inside hivey, where you can message it from here"}
+              <span>It runs in a terminal outside hivey, so messages can't be sent from here.</span>
+              <button className="primary" disabled={moving === "busy" || a.status === "working"} title={a.status === "working" ? "It is working: move it when it is idle" : "Continue this chat inside hivey, where you can message it from here"}
                 onClick={() => setMoving("ask")}>⇢ Move into hivey</button>
+              {a.status === "working" && <span className="outside-hint">You can move it when it finishes working.</span>}
             </>
           )}
         </div>
       ) : (
       <Composer
         onSend={send}
-        placeholder="Enter your prompt here…"
+        busy={!!pending && !typedAnswer}
+        placeholder={pending ? (typedAnswer ? "Type your own answer to the question above…" : "Answer the question above…") : "Enter your prompt here…"}
       />
       )}
     </div>
@@ -305,11 +331,23 @@ function ContextMeter({ context }: { context?: { used: number; window: number } 
   );
 }
 
+/** The auto-compact sizes the 📏 button offers, and the last one picked per agent (this Mac only:
+ *  Claude Code doesn't say which one a session uses). */
+const AUTOCOMPACT_SIZES = [100_000, 200_000, 400_000, 1_000_000];
+const AC_KEY = "superapp.autocompact.v1";
+function autocompactOf(id: string): number | undefined {
+  try { return JSON.parse(localStorage.getItem(AC_KEY) ?? "{}")[id]; } catch { return undefined; }
+}
+function setAutocompact(id: string, n: number) {
+  try { const m = JSON.parse(localStorage.getItem(AC_KEY) ?? "{}"); m[id] = n; localStorage.setItem(AC_KEY, JSON.stringify(m)); } catch { /* not saved: the label just shows no size */ }
+}
+
 /** The chat's one-click buttons (⚙ Settings → Chat buttons): prompt buttons send their text like a typed
  *  message; the Claude Code commands /compact and /clear (two clicks: it wipes the conversation)
  *  are typed into its pane and only show for Claude agents. Compact and clear wait until it is idle. */
 function AgentCommands({ a, onNote, send }: { a: AgentChat; onNote: (n: string | null) => void; send: (t: string) => void }) {
   const [armed, setArmed] = useState(false);
+  const [picking, setPicking] = useState(false);
   const buttons = useChatButtons();
   useEffect(() => {
     if (!armed) return;
@@ -331,6 +369,32 @@ function AgentCommands({ a, onNote, send }: { a: AgentChat; onNote: (n: string |
             <button key={b.id} title={`Send: ${b.prompt}`} disabled={!b.prompt?.trim()}
               onClick={() => { send(b.prompt ?? ""); onNote(`sent: ${b.label}`); }}>{b.label}</button>
           );
+        if (b.kind === "autocompact") {
+          const label = (n: number) => (n >= 1_000_000 ? "1M" : `${n / 1000}k`);
+          const pick = (n: number) => {
+            setPicking(false);
+            api.paneSend(a.paneId ?? a.id, `/autocompact ${n}`, a.hv).then(
+              () => { setAutocompact(a.id, n); onNote(`auto-compact at ${label(n)}: it summarizes its conversation when the context reaches that`); },
+              (e) => onNote(`/autocompact failed: ${e}`),
+            );
+          };
+          const cur = autocompactOf(a.id);
+          if (picking)
+            return (
+              <span key={b.id} className="ctx-pick">
+                <span className="muted small">Auto-compact at:</span>
+                {AUTOCOMPACT_SIZES.map((n) => (
+                  <button key={n} className={n === cur ? "on" : ""} onClick={() => pick(n)}>{n === cur ? "✓ " : ""}{label(n)}</button>
+                ))}
+                <button onClick={() => setPicking(false)}>×</button>
+              </span>
+            );
+          return (
+            <button key={b.id} disabled={busy}
+              title={busy ? "It is working: change it when it is idle" : "How full its context gets before it summarizes itself (/autocompact): 100k, 200k, 400k or 1M"}
+              onClick={() => setPicking(true)}>{b.label}{cur ? ` · ${label(cur)}` : ""}</button>
+          );
+        }
         if (b.kind === "compact")
           return (
             <button key={b.id} disabled={busy} title={busy ? "It is working: compact when it is idle" : "Summarize its conversation to free context (/compact)"}
@@ -371,7 +435,7 @@ function ChatButtonsCard() {
   return (
     <div className="settings-card chat-buttons">
       <h2>💬 Chat buttons</h2>
-      <p className="muted small">The buttons under an agent's chat, just above the message box. A prompt button sends its text to the agent like a message you typed. Compact and Clear are Claude Code commands and only show on Claude agents.</p>
+      <p className="muted small">The buttons under an agent's chat, just above the message box. A prompt button sends its text to the agent like a message you typed. Compact, Clear and Auto-compact are Claude Code commands and only show on Claude agents.</p>
       {list.map((b, i) => (
         <div key={b.id} className="cb-row">
           <input type="checkbox" title={b.hidden ? "Hidden: tick to show it" : "Shown: untick to hide it"} checked={!b.hidden} onChange={(e) => patch(b.id, { hidden: !e.target.checked })} />
@@ -395,7 +459,7 @@ function ChatButtonsCard() {
         <span className="cb-acts"><button className="primary" disabled={!name.trim() || !prompt.trim()} onClick={add}>Add</button></span>
       </div>
       <div className="set-row">
-        <span className="muted small">Back to Status, Compact, Clear, Explain better and File to wiki.</span>
+        <span className="muted small">Back to Status, Compact, Clear, Explain better, File to wiki and Auto-compact.</span>
         <button onClick={() => resetChatButtons()}>Reset to defaults</button>
       </div>
     </div>

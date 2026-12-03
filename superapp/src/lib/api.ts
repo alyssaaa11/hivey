@@ -26,6 +26,8 @@ export interface TranscriptChunk {
   offset: number;
   reset: boolean;
   lines: string[];
+  /** The question it waits on in its terminal (hivey-ask-mirror.py), or null. */
+  pending?: unknown;
 }
 export interface ChatGptReply {
   code: number;
@@ -66,6 +68,8 @@ export const api = {
     invoke<TranscriptChunk>("agent_transcript", { root, session, file, offset }),
   hiveyPanes: (session?: string) => invoke<import("./agents").Pane[]>("hivey_panes", { session }),
   paneSend: (paneId: string, text: string, session?: string) => invoke<void>("pane_send", { paneId, text, session }),
+  paneKeys: (paneId: string, keys: string[], text: string | undefined, after: string[], session?: string) =>
+    invoke<void>("pane_keys", { paneId, keys, text, after, session }),
   chatgptSend: (chatId: string, text: string, newChat: boolean, model?: string, effort?: string) =>
     invoke<ChatGptReply>("chatgpt_send", { chatId, text, newChat, model, effort }),
   chatgptReread: (chatId: string) => invoke<ChatGptReply>("chatgpt_reread", { chatId }),

@@ -6,6 +6,10 @@
 //! - `hivey-agent-stop.py` (Stop): speaks each agent's `DONE:` line with `hivey voice say`.
 //! - `hivey-task-log.py` (UserPromptSubmit, Stop): writes each prompt and turn end to the task
 //!   log (`~/.hivey/tasks.jsonl`, see `crate::swarm::tasks`) for the agent fleet's Tasks board.
+//! - `hivey-ask-mirror.py` (PreToolUse/PostToolUse/PostToolUseFailure on AskUserQuestion,
+//!   UserPromptSubmit, Stop): writes the question an agent waits on in its terminal to
+//!   `~/.hivey/questions/<session log>.json` and removes it once answered, so the hivey app's
+//!   rich chat can show it (Claude Code often logs the question only after the answer).
 //! - `hivey-swarm-guard.py` (PreToolUse): keeps swarm workers out of each other's folders, so
 //!   they don't anchor on their teammates' plans. Always registered; it does nothing outside a
 //!   swarm worker's folder, and a swarm turns it off with `"isolation": false` in its manifest.
@@ -60,7 +64,14 @@ const HOOKS: &[(&str, &str)] = &[
         "hivey-task-log.py",
         include_str!("../../../hooks/hivey-task-log.py"),
     ),
+    (
+        "hivey-ask-mirror.py",
+        include_str!("../../../hooks/hivey-ask-mirror.py"),
+    ),
 ];
+
+/// The tool whose questions the ask mirror shows in the hivey app.
+const ASK_TOOL: &str = "AskUserQuestion";
 
 /// Tools the safety hook checks besides Bash.
 const FILE_TOOLS: &str = "Edit|MultiEdit|Write|NotebookEdit|Read";
@@ -285,8 +296,27 @@ fn register(content: &str, hooks_dir: &Path, safety_on: bool) -> io::Result<Stri
     }
     add("PreToolUse", Some(GUARD_TOOLS), &["hivey-swarm-guard.py"]);
     add("PreToolUse", Some(WIKI_TOOLS), &["hivey-wiki-guard.py"]);
-    add("UserPromptSubmit", None, &["hivey-task-log.py"]);
-    add("Stop", None, &["hivey-agent-stop.py", "hivey-task-log.py"]);
+    add("PreToolUse", Some(ASK_TOOL), &["hivey-ask-mirror.py"]);
+    add("PostToolUse", Some(ASK_TOOL), &["hivey-ask-mirror.py"]);
+    add(
+        "PostToolUseFailure",
+        Some(ASK_TOOL),
+        &["hivey-ask-mirror.py"],
+    );
+    add(
+        "UserPromptSubmit",
+        None,
+        &["hivey-task-log.py", "hivey-ask-mirror.py"],
+    );
+    add(
+        "Stop",
+        None,
+        &[
+            "hivey-agent-stop.py",
+            "hivey-task-log.py",
+            "hivey-ask-mirror.py",
+        ],
+    );
     let after = root.to_serde_value();
     if after == before && !content.trim().is_empty() {
         return Ok(content.to_string());
@@ -366,13 +396,32 @@ mod tests {
             commands(&settings, "Stop"),
             vec![
                 r#"python3 "/h/.claude/hooks/hivey-agent-stop.py""#.to_string(),
-                r#"python3 "/h/.claude/hooks/hivey-task-log.py""#.to_string()
+                r#"python3 "/h/.claude/hooks/hivey-task-log.py""#.to_string(),
+                r#"python3 "/h/.claude/hooks/hivey-ask-mirror.py""#.to_string()
             ]
         );
         assert_eq!(
             commands(&settings, "UserPromptSubmit"),
-            vec![r#"python3 "/h/.claude/hooks/hivey-task-log.py""#.to_string()]
+            vec![
+                r#"python3 "/h/.claude/hooks/hivey-task-log.py""#.to_string(),
+                r#"python3 "/h/.claude/hooks/hivey-ask-mirror.py""#.to_string()
+            ]
         );
+        assert_eq!(
+            settings["hooks"]["PreToolUse"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|entry| entry["matcher"] == ASK_TOOL)
+                .count(),
+            1
+        );
+        for event in ["PostToolUse", "PostToolUseFailure"] {
+            assert_eq!(
+                commands(&settings, event),
+                vec![r#"python3 "/h/.claude/hooks/hivey-ask-mirror.py""#.to_string()]
+            );
+        }
         assert_eq!(settings["model"], "sonnet");
         assert!(commands(&settings, "SessionStart")[0].contains("herdr-agent-state.sh"));
         // The user's key order stays.
@@ -393,17 +442,18 @@ mod tests {
             vec![
                 "my-own-check".to_string(),
                 r#"python3 "/h/.claude/hooks/hivey-swarm-guard.py""#.to_string(),
-                r#"python3 "/h/.claude/hooks/hivey-wiki-guard.py""#.to_string()
+                r#"python3 "/h/.claude/hooks/hivey-wiki-guard.py""#.to_string(),
+                r#"python3 "/h/.claude/hooks/hivey-ask-mirror.py""#.to_string()
             ]
         );
-        assert_eq!(commands(&off, "Stop").len(), 2);
-        assert_eq!(commands(&off, "UserPromptSubmit").len(), 1);
+        assert_eq!(commands(&off, "Stop").len(), 3);
+        assert_eq!(commands(&off, "UserPromptSubmit").len(), 2);
     }
 
     #[test]
     fn starts_from_no_settings() {
         let out = register("", Path::new("/h/.claude/hooks"), true).expect("empty");
-        assert_eq!(commands(&value(&out), "PreToolUse").len(), 5);
+        assert_eq!(commands(&value(&out), "PreToolUse").len(), 6);
     }
 
     #[test]

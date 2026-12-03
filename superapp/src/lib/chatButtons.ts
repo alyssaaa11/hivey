@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 
 /** The one-click buttons under an agent's chat, just above the message box (⚙ Settings → Chat buttons).
- *  Built-ins run a Claude Code command (compact, clear); prompt buttons send their text
+ *  Built-ins run a Claude Code command (compact, clear, autocompact); prompt buttons send their text
  *  to the agent like a typed message. Each can be hidden; prompt buttons can be edited, added, removed. */
 export interface ChatButton {
   id: string;
   label: string;
-  kind: "compact" | "clear" | "prompt";
+  kind: "compact" | "clear" | "autocompact" | "prompt";
   prompt?: string;
   hidden?: boolean;
 }
@@ -24,17 +24,21 @@ export const WIKI_PROMPT =
 
 const WIKI_BUTTON: ChatButton = { id: "wiki", label: "📚 File to wiki", kind: "prompt", prompt: WIKI_PROMPT };
 
+/** Sets how full its context gets before Claude Code auto-summarizes it (/autocompact 100k to 1M). */
+const AUTOCOMPACT_BUTTON: ChatButton = { id: "autocompact", label: "📏 Auto-compact", kind: "autocompact" };
+
 export const DEFAULT_CHAT_BUTTONS: ChatButton[] = [
   { id: "status", label: "📋 Status", kind: "prompt", prompt: STATUS_PROMPT },
   { id: "compact", label: "🗜 Compact", kind: "compact" },
   { id: "clear", label: "🧹 Clear", kind: "clear" },
   EXPLAIN_BUTTON,
   WIKI_BUTTON,
+  AUTOCOMPACT_BUTTON,
 ];
 
 /** Buttons added to the defaults after people saved their own list: each is added to a saved list
  *  once (at the end), and stays gone if they remove it afterwards. */
-const LATER_DEFAULTS: ChatButton[] = [WIKI_BUTTON];
+const LATER_DEFAULTS: ChatButton[] = [WIKI_BUTTON, AUTOCOMPACT_BUTTON];
 const ADDED_KEY = "superapp.chatButtons.added";
 
 const KEY = "superapp.chatButtons.v1";
@@ -57,7 +61,7 @@ export function loadChatButtons(): ChatButton[] {
       return list.filter(
         (b): b is ChatButton =>
           b && typeof b.id === "string" && typeof b.label === "string" &&
-          ["compact", "clear", "prompt"].includes(b.kind) &&
+          ["compact", "clear", "autocompact", "prompt"].includes(b.kind) &&
           (b.kind !== "prompt" || typeof b.prompt === "string"),
       );
     }

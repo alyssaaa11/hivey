@@ -1611,7 +1611,7 @@ let sessEdit = null;  // the name box: { mode: 'new' }, { mode: 'rename', name }
 // a session's name on these pages: the one you gave it (✎ Rename, kept on the fleet server), else hivey's own
 const sessLabel = name => ui.sessionLabels?.[name] || name;
 const saveLabels = () => { save(); renderAll(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_labels: ui.sessionLabels || {} }) }).catch(() => {}); };
-// pinned sessions (★ in the picker) show as their own buttons beside it; kept on the fleet server for every window
+// pinned sessions (★ in the picker) also show as their own buttons beside it; kept on the fleet server for every window
 const savePins = () => { save(); renderAll(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pinned_sessions: ui.pinnedSessions || [] }) }).catch(() => {}); };
 const sessList = () => data.sessions?.length ? data.sessions : [{ name: 'default', running: true, default: true }];
 function sessPicker() {
@@ -1624,11 +1624,10 @@ function sessPicker() {
   const pinBtns = pins.map(p => { const s = list.find(x => x.name === p);
     return `<button data-sesspin="${esc(p)}" class="sesspin${ui.hvSession === p ? ' on' : ''}${s.running ? '' : ' stopped'}" title="Show only session ${esc(sessLabel(p))}'s agents">${esc(sessLabel(p))} <b>${s.running ? n(p) : '–'}</b></button>`; }).join('');
   const cur = ui.hvSession, pinned = pins.includes(cur);
-  // pinned sessions are their own buttons: the dropdown lists the others (and says "More sessions" while a pinned one is shown)
+  // pinned sessions are their own buttons beside it and are listed in the dropdown too, marked ★
   return `${pinBtns}<select data-sesspick class="vt rtheme" title="Which hivey session's agents to show">
-    ${pinned ? `<option value="${esc(cur)}" hidden selected>More sessions</option>` : ''}
     <option value="">All sessions · ${n(null)}</option>
-    ${list.filter(s => !pins.includes(s.name)).map(s => `<option value="${esc(s.name)}" ${ui.hvSession === s.name ? ' selected' : ''}>${esc(sessLabel(s.name))} · ${s.running ? n(s.name) : 'stopped'}</option>`).join('')}
+    ${list.map(s => `<option value="${esc(s.name)}" ${ui.hvSession === s.name ? ' selected' : ''}>${pins.includes(s.name) ? '★ ' : ''}${esc(sessLabel(s.name))} · ${s.running ? n(s.name) : 'stopped'}</option>`).join('')}
     ${cur ? `<option value="+pin">${pinned ? `☆ Unpin ${esc(sessLabel(cur))}` : `★ Pin ${esc(sessLabel(cur))} on top`}</option><option value="+rename">✎ Rename ${esc(sessLabel(cur))}…</option>` : ''}
     ${cur && cur !== 'default' && !agents.some(a => sessOf(a) === cur) ? `<option value="+delete">🗑 Delete ${esc(sessLabel(cur))}…</option>` : ''}
     <option value="+new">＋ New session…</option></select>`;

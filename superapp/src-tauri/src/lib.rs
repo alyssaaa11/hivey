@@ -326,7 +326,10 @@ fn agent_transcript(root: String, session: Option<String>, file: Option<String>,
     let dir = home_dir().join(".claude").join("projects").join(transcript::project_dir_name(&root));
     // A session id is a uuid; anything else falls back to the folder's newest log.
     let session = session.filter(|s| !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
-    transcript::read_new(&dir, session.as_deref(), file.as_deref(), offset, 600)
+    let mut chunk = transcript::read_new(&dir, session.as_deref(), file.as_deref(), offset, 600)?;
+    // Sent on every poll, whatever the offset: it comes and goes without the log changing.
+    chunk.pending = chunk.file.as_deref().and_then(|f| transcript::pending_question(&home_dir().join(".hivey").join("questions"), f));
+    Ok(chunk)
 }
 
 /// Every pane hivey runs (`hivey pane list`): one per agent chat, including side chats that
@@ -358,6 +361,46 @@ async fn pane_send(pane_id: String, text: String, session: Option<String>) -> Re
     let o = run_cmd(c, Duration::from_secs(20)).await?;
     if o.code != 0 {
         return Err(format!("hivey pane run failed: {}", o.stderr.trim()));
+    }
+    Ok(())
+}
+
+/// Presses keys in a pane (`hivey pane send-keys`), then types `text` (`send-text`) and presses
+/// `after`: answers a question an agent asks in its terminal (AskUserQuestion) from the chat.
+#[tauri::command]
+async fn pane_keys(pane_id: String, keys: Vec<String>, text: Option<String>, after: Vec<String>, session: Option<String>) -> Result<(), String> {
+    if pane_id.is_empty() || pane_id.len() > 32 || !pane_id.chars().all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '_' || c == '-') {
+        return Err("bad pane id".into());
+    }
+    const KEYS: &[&str] = &["up", "down", "enter", "tab", "esc"];
+    if keys.iter().chain(&after).any(|k| !KEYS.contains(&k.as_str())) || keys.len() + after.len() > 200 {
+        return Err("bad keys".into());
+    }
+    let send = |args: Vec<&str>| {
+        let session = session.clone();
+        let args: Vec<String> = args.into_iter().map(str::to_string).collect();
+        async move {
+            let mut c = hivey_in(&session)?;
+            c.args(&args);
+            let o = run_cmd(c, Duration::from_secs(20)).await?;
+            if o.code != 0 {
+                return Err(format!("hivey {} failed: {}", args[1], o.stderr.trim()));
+            }
+            Ok::<(), String>(())
+        }
+    };
+    if !keys.is_empty() {
+        let mut a = vec!["pane", "send-keys", pane_id.as_str()];
+        a.extend(keys.iter().map(String::as_str));
+        send(a).await?;
+    }
+    if let Some(t) = text.as_deref().filter(|t| !t.is_empty()) {
+        send(vec!["pane", "send-text", pane_id.as_str(), t]).await?;
+    }
+    if !after.is_empty() {
+        let mut a = vec!["pane", "send-keys", pane_id.as_str()];
+        a.extend(after.iter().map(String::as_str));
+        send(a).await?;
     }
     Ok(())
 }
@@ -1066,6 +1109,7 @@ pub fn run() {
             hivey_agents,
             hivey_panes,
             pane_send,
+            pane_keys,
             hivey_send,
             agent_transcript,
             chatgpt_send,
