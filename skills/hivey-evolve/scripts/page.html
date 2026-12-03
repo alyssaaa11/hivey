@@ -200,6 +200,9 @@ textarea.missed{width:100%;min-height:60px;border-radius:10px;border:1px solid v
   <section id="results">
     <h2>📈 Did the fixes work?</h2>
     <p class="h2sub">Each fix you approved gets three numbers: did the problem go down, did anything else break, and what does it cost. A problem going quiet doesn't count as fixed until the numbers show it.</p>
+    <div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">🔨 Your yes votes: built or not?</h3>
+      <p class="small muted" style="margin:0 0 8px">Every yes gets a builder and a build date 2 days later. A change that was built but didn't move its number goes back to its builder.</p>
+      <div id="yesSummary" class="small" style="margin-bottom:8px"></div><div id="yesList"></div></div>
     <div id="fixList" class="grid g2"></div>
     <div class="card" style="margin-top:14px"><h3 style="margin-top:0">🕳️ A problem the review missed?</h3>
       <p class="muted small" style="margin-top:-6px">Type a problem you hit that no review raised. Next Wednesday hivey looks for it as a known blind spot, and the "Is it learning?" box counts these per month.</p>
@@ -385,7 +388,8 @@ function render(){
         <details><summary>Show the proof</summary><div class="evidence">${esc(it.evidence)}</div></details>
         <div class="row" style="margin-top:4px"><button class="yes ${d==="yes"?"on":""}" data-n="${n}" data-c="yes">👍 Yes, do it</button>
         <button class="no ${d==="no"?"on":""}" data-n="${n}" data-c="no">👎 No</button>
-        ${d?`<button data-n="${n}" data-c="clear" class="small">undo</button>`:""}</div></div>`}).join("")
+        ${d?`<button data-n="${n}" data-c="clear" class="small">undo</button>`:""}</div>
+        ${d==="yes"?(()=>{const y=(S.yes_status||[]).find(x=>x.item===`${S.review?.date}#${n}`);return y?`<div class="small" style="margin-top:4px">🔨 Builder: <b>${esc(y.builder)}</b>${y.build_by?` · build by ${esc(y.build_by)}`:""} · <b>${esc(y.state)}</b></div>`:""})():""}</div>`}).join("")
       || `<div class="card empty"><span class="em">🎉</span>Nothing kept coming back this week, so no change to how we work.</div>`;
     const sf=t.small_fixes||[], dl=Object.values(S.daily||{});
     $("#smallCount").textContent=`${sf.length} this week · ${dl.length} open today`;
@@ -445,6 +449,11 @@ function render(){
      || `<div class="card empty"><span class="em">🛰️</span>AI news will show up after the first review.</div>`;
 
   // results
+  const ys=S.yes_status||[], yc={"built, number moved":"var(--good)","built, number didn't move":"var(--bad)","not built, overdue":"var(--bad)","not built":"var(--warn)"};
+  $("#yesSummary").textContent=S.yes_summary||"";
+  $("#yesList").innerHTML=ys.slice().reverse().map(y=>`<div class="check"><div class="ic ${/moved$/.test(y.state)&&!/didn't/.test(y.state)?"ok":"warn"}">${y.state.startsWith("built")?"✓":"…"}</div><div><b>${esc(y.item)}</b>
+     <div class="small"><span style="color:${yc[y.state]||"inherit"}"><b>${esc(y.state)}</b></span> · ${esc(y.item)} · builder ${esc(y.builder)}${y.build_by?` · build by ${esc(y.build_by)}`:""}${y.value_at_check!=null?` · number: ${esc(y.value_at_check)} (wanted ≤ ${esc(y.expected)})`:""}</div></div></div>`).join("")
+     || '<div class="muted small">No yes votes yet.</div>';
   $("#fixList").innerHTML=(r?.fix_checks||[]).map(f=>`<div class="card"><span class="tag ${esc(f.section)}">${secName(f.section)}</span>
      <h4 style="margin:8px 0">${esc(f.title)}</h4><div class="grid g3">
      ${kpi(f.rate_before==null?"–":f.rate_before+" → "+f.rate_now,"failures per 100 sessions, before → now",f.rate_now!=null&&f.rate_now<f.rate_before?"good":"warn")}

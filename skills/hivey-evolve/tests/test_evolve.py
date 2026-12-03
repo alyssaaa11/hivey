@@ -651,5 +651,149 @@ class FairGradingTests(Base):
         failing = ev.operations(False)["jobs_failing"]
         self.assertEqual([j["name"] for j in failing], ["upgrade"])
 
+class YesVoteTests(Base):
+    """A yes gets a builder, a date and a Wednesday report (user's yes, 2026-12-02 #2)."""
+    def setUp(self):
+        super().setUp()
+        self.sent = []
+        self.real_send_agent = getattr(self.ev, "send_agent", None)   # absent before this change: tests then fail on behaviour, not in setup
+        self.ev.send_agent = lambda target, text: (self.sent.append((target, text)) or (True, "ok"))
+        rev = {"date": "2026-11-12", "patterns": [], "metrics": {"jobs_silent_fail": 8},
+               "text": {"items": [{"title": "jobs checked", "change": "check logs", "check": "fewer silent fails",
+                                   "pattern_ids": [], "prediction": {"metric": "jobs_silent_fail", "expected": 0}}]}}
+        self.ev.write_json(self.ev.REVIEWS / "2026-11-12.json", rev)
+
+    def test_yes_gets_builder_and_date_and_message(self):
+        ev = self.ev
+        ev.decide("2026-11-12", 1, "yes", notify=True)
+        rec = ev.read_json(ev.DECISIONS, {})["2026-11-12"]["1"]
+        due = (ev.now().date() + dt.timedelta(days=2)).isoformat()
+        self.assertEqual((rec["builder"], rec["build_by"]), ("hivey/master", due))
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0][0], "hivey/master")
+        self.assertIn("hivey evolve built 2026-11-12 1", self.sent[0][1])
+        # A second click keeps the date and sends nothing new.
+        ev.decide("2026-11-12", 1, "yes", notify=True)
+        rec2 = ev.read_json(ev.DECISIONS, {})["2026-11-12"]["1"]
+        self.assertEqual(rec2["build_by"], due)
+        self.assertEqual(len(self.sent), 1)
+        # Built, then clicked yes again: the built mark and the prediction result stay.
+        d = ev.read_json(ev.DECISIONS, {})
+        d["2026-11-12"]["1"].update({"built": True, "built_at": "2026-11-13", "prediction": {"status": "kept", "metric": "m"}})
+        ev.write_json(ev.DECISIONS, d)
+        ev.decide("2026-11-12", 1, "yes", notify=True)
+        rec3 = ev.read_json(ev.DECISIONS, {})["2026-11-12"]["1"]
+        self.assertTrue(rec3["built"])
+        self.assertEqual(rec3["prediction"]["status"], "kept")
+        self.assertEqual(len(self.sent), 1)
+
+    def test_messages_and_model_rows_carry_no_review_text(self):
+        ev = self.ev
+        rev = ev.read_json(ev.REVIEWS / "2026-11-12.json", {})
+        fake_key = "sk-" + "abcdefghijklmnopqrstuvwx"
+        it = rev["text"]["items"][0]
+        it.update({"title": "zz-title " + fake_key, "change": "zz-change " + fake_key, "check": "zz-check " + fake_key})
+        ev.write_json(ev.REVIEWS / "2026-11-12.json", rev)
+        ev.decide("2026-11-12", 1, "yes", notify=True)
+        sent_text = self.sent[0][1]
+        self.assertFalse("zz-" in sent_text or fake_key in sent_text, "no review text goes to the builder")
+        self.assertIn("item 1 in ~/.hivey/evolve/reviews/2026-11-12.json", sent_text)
+        rows = ev.yes_status(ev.read_json(ev.DECISIONS, {}), "2026-11-12")
+        self.assertFalse("zz-" in json.dumps(rows) or fake_key in json.dumps(rows), "no review text goes to the model")
+        self.assertEqual(set(rows[0]), {"item", "review", "n", "state", "builder", "build_by", "built_at",
+                                        "current", "expected", "value_at_check"})
+        log = ev.ACTIVITY.read_text() if ev.ACTIVITY.exists() else ""
+        builder_lines = [l for l in log.splitlines() if '"builder"' in l]
+        self.assertTrue(builder_lines and not any("zz-" in l for l in builder_lines))
+
+    def test_builder_is_always_the_main_agent(self):
+        ev = self.ev
+        fake_key = "sk-" + "abcdefghijklmnopqrstuvwx"
+        for cfg in ({"builder": fake_key}, {"builder": "ceo/master"}, {"builder": "x; rm -rf ~"}):
+            ev.write_json(ev.CONFIG, cfg)
+            ev.write_json(ev.DECISIONS, {})
+            self.sent.clear()
+            ev.decide("2026-11-12", 1, "yes", notify=True)
+            self.assertEqual(self.sent[0][0], ev.MAIN_AGENT)
+            self.assertEqual(ev.read_json(ev.DECISIONS, {})["2026-11-12"]["1"]["builder"], ev.MAIN_AGENT)
+        self.assertIn("ask the user", self.sent[0][1])
+
+    def test_send_agent_checks_a_stored_builder_too(self):
+        ev = self.ev
+        fake_key = "sk-" + "abcdefghijklmnopqrstuvwx"
+        calls = []
+        real_run = ev.subprocess.run
+        ev.subprocess.run = lambda args, **kw: calls.append(args) or type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+        try:
+            ev.send_agent = self.real_send_agent
+            ev.send_agent(fake_key, "hi")
+            ev.send_agent("ceo/master", "hi")
+        finally:
+            ev.subprocess.run = real_run
+        self.assertEqual(calls[0][3], ev.MAIN_AGENT)
+        self.assertEqual(calls[1][3], ev.MAIN_AGENT)
+
+    def test_an_odd_saved_date_is_replaced_not_sent(self):
+        ev = self.ev
+        fake_key = "sk-" + "abcdefghijklmnopqrstuvwx"
+        ev.write_json(ev.DECISIONS, {"2026-11-12": {"1": {"choice": "yes", "build_by": "x " + fake_key, "builder": "ceo/master"}}})
+        ev.decide("2026-11-12", 1, "yes", notify=True)
+        rec = ev.read_json(ev.DECISIONS, {})["2026-11-12"]["1"]
+        self.assertEqual(rec["build_by"], (ev.now().date() + dt.timedelta(days=2)).isoformat())
+        self.assertFalse(fake_key in self.sent[0][1])
+        self.assertFalse(fake_key in (ev.ACTIVITY.read_text() if ev.ACTIVITY.exists() else ""))
+
+    def test_decide_without_notify_sends_nothing(self):
+        self.ev.decide("2026-11-12", 1, "yes")
+        self.assertEqual(self.sent, [])
+
+    def decisions(self):
+        pr = lambda s, v=None: {"plain": "m", "current": 5, "expected": 1, "status": s, "value_at_check": v}
+        return {"2026-11-25": {
+            "1": {"choice": "yes", "title": "zz-a", "built": True, "prediction": pr("kept", 0)},
+            "2": {"choice": "yes", "title": "zz-b", "built": True, "prediction": pr("failed", 4), "builder": "ceo/master"},
+            "3": {"choice": "yes", "title": "zz-c", "build_by": "2026-11-27"},
+            "4": {"choice": "no", "title": "d"},
+            "5": {"choice": "yes", "title": "e", "built": True, "prediction": pr("pending")}},
+            "2026-12-02": {"1": {"choice": "yes", "title": "f", "build_by": "2026-12-04"}}}
+
+    def test_yes_status_states(self):
+        rows = self.ev.yes_status(self.decisions(), "2026-12-02")
+        got = {r["item"]: r["state"] for r in rows}
+        self.assertEqual(got, {"2026-11-25#1": "built, number moved", "2026-11-25#2": "built, number didn't move",
+                               "2026-11-25#3": "not built, overdue", "2026-11-25#5": "built, waiting for its check",
+                               "2026-12-02#1": "not built"})
+        self.assertEqual({r["builder"] for r in rows}, {"hivey/master"})
+        self.assertEqual(self.ev.yes_summary(rows), "Your past yes votes (5): 1 built and moved, 1 built but didn't move, "
+                                                    "1 built, waiting for their check, 2 not built (1 overdue).")
+
+    def test_missed_number_goes_back_to_builder_only(self):
+        ev = self.ev
+        rows = self.ev.yes_status(self.decisions(), "2026-12-02")
+        preds = [{"review": "2026-11-25", "n": 2}, {"review": "2026-11-25", "n": 1}]
+        self.assertEqual(self.ev.send_back_missed(rows, preds), 1)
+        self.assertEqual(self.sent[0][0], ev.MAIN_AGENT)   # a stored "ceo/master" is ignored
+        self.assertIn("2026-11-25#2", self.sent[0][1])
+        self.assertNotIn("zz-", self.sent[0][1])
+        # Not re-sent in a week where it wasn't checked.
+        self.sent.clear()
+        self.assertEqual(self.ev.send_back_missed(rows, []), 0)
+
+    def test_overdue_builds_remind_once_per_builder(self):
+        ev = self.ev
+        d = self.decisions()
+        d["2026-11-25"]["6"] = {"choice": "yes", "title": "zz-g", "build_by": "2026-11-28"}
+        ev.write_json(ev.DECISIONS, d)
+        rows = ev.overdue_builds(notify=True)
+        self.assertEqual({r["item"] for r in rows} >= {"2026-11-25#3", "2026-11-25#6"}, True)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("2026-11-25#3", self.sent[0][1])
+        self.assertIn("2026-11-25#6", self.sent[0][1])
+        self.assertNotIn("zz-", self.sent[0][1])
+        self.sent.clear()
+        ev.overdue_builds(notify=False)
+        self.assertEqual(self.sent, [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -161,9 +161,30 @@ MAIN_AGENT = "hivey/master"  # the main hivey agent gets reviews and passes them
 
 def send_main(text: str) -> tuple[bool, str]:
     """Message the main hivey agent; ok only when hivey confirms delivery into its mailbox."""
-    r = subprocess.run([hivey_bin(), "msg", "send", MAIN_AGENT, text], capture_output=True, text=True, timeout=60)
+    return send_agent(MAIN_AGENT, text)
+
+
+DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def builder_name(value=None) -> str:
+    """Builds always go to the main hivey agent (user, 2026-12-03: "u start building the improvements"). A stored or
+    configured name is never used, so only this one fixed, registered name reaches messages, logs and Claude."""
+    return MAIN_AGENT
+
+
+def send_agent(target: str, text: str) -> tuple[bool, str]:
+    """Message an agent (`<swarm>/<agent>`); ok only when hivey confirms delivery into its mailbox."""
+    target = builder_name(target)
+    r = subprocess.run([hivey_bin(), "msg", "send", target, text], capture_output=True, text=True, timeout=60)
     out = (r.stdout + r.stderr).strip()
-    return r.returncode == 0 and "\u2192 hivey/" in r.stdout, out
+    return r.returncode == 0 and f"\u2192 {target.split('/')[0]}/" in r.stdout, out
+
+
+# A yes gets one builder and a build date (user's yes on 2026-12-02 #2: approved changes went unbuilt for weeks
+# because nobody owned them). Everything this adds passes on only item numbers (review date + number), dates,
+# agent names and numbers, never text from a review: whoever needs the text reads the review on this Mac.
+BUILD_DAYS = 2
 
 
 SECRET = re.compile(r"((?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|"
@@ -966,6 +987,10 @@ result is checked, and a failure messages the owner the same day").
 - If nothing repeats, return an empty "items" list and say so honestly. Don't pad.
 - Every item carries a falsifiable prediction: a metric from metrics_now (current value there) and the value
   expected by next Wednesday if the change works.
+- past_yes_votes lists every change the owner already approved, by its item id (review date#number), with its
+  state ("built, number moved", "built, number didn't move", "built, waiting for its check", "not built, overdue"
+  or "not built") and build date. Open the headline and health with them (how many built and moved, built and not
+  moved, not built). Never propose a new item that repeats a not-built yes: name the old item id instead.
 - rejected_items are things the owner said no to. Don't bring one back unless there is NEW evidence, and then
   say what is new. missed_problems_known_blind_spots are problems the owner says earlier reviews missed:
   look for them in the data and say whether you see them.
@@ -1147,7 +1172,8 @@ def daily(notify: bool) -> int:
             activity("notify", "ok" if ok else "fail", "sent to the main hivey agent" if ok else cut(out, 200))
         except (OSError, subprocess.SubprocessError) as e:
             activity("notify", "fail", str(e))
-    print(json.dumps({"found": len(found), "new": len(new), "resolved": len(gone)}))
+    overdue = overdue_builds(notify)
+    print(json.dumps({"found": len(found), "new": len(new), "resolved": len(gone), "overdue_builds": len(overdue)}))
     return 0
 
 
@@ -1551,6 +1577,57 @@ def evaluate_predictions(decisions: dict, metrics: dict, today: str, canary_ok: 
     return out
 
 
+YES_STATES = ("built, number moved", "built, number didn't move", "built, waiting for its check", "not built, overdue",
+              "not built", "built, number moved partly")
+
+
+def _num(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _day(v):
+    return v[:10] if isinstance(v, str) and DAY.match(v) else None
+
+
+def yes_status(decisions: dict, today: str) -> list[dict]:
+    """Every past yes as built and moved, built and not moved, built and waiting, or not built (overdue once its
+    build date has passed). Rows hold only the item id, its state, dates, the builder's agent name and numbers."""
+    out = []
+    for date in sorted(decisions):
+        if not DAY.fullmatch(date):
+            continue
+        for n, d in sorted(decisions[date].items(), key=lambda kv: int(kv[0]) if str(kv[0]).isdigit() else 0):
+            if not str(n).isdigit() or d.get("choice") != "yes":
+                continue
+            pr = d.get("prediction") or {}
+            by = _day(d.get("build_by"))
+            if d.get("built"):
+                state = {"kept": YES_STATES[0], "failed": YES_STATES[1], "partial": YES_STATES[5]}.get(pr.get("status"), YES_STATES[2])
+            else:
+                state = YES_STATES[3] if by and by < today else YES_STATES[4]
+            out.append({"item": f"{date}#{int(n)}", "review": date, "n": int(n), "state": state,
+                        "builder": builder_name(d.get("builder")), "build_by": by, "built_at": _day(d.get("built_at")),
+                        "current": _num(pr.get("current")), "expected": _num(pr.get("expected")),
+                        "value_at_check": _num(pr.get("value_at_check"))})
+    return out
+
+
+def yes_summary(rows: list[dict]) -> str:
+    """One plain line of counts: how many past yes votes are built and moved, built and not moved, not built."""
+    if not rows:
+        return ""
+    c = {s: sum(1 for r in rows if r["state"] == s) for s in YES_STATES}
+    not_built = c[YES_STATES[3]] + c[YES_STATES[4]]
+    parts = [f"{c[YES_STATES[0]]} built and moved"]
+    if c[YES_STATES[5]]:
+        parts.append(f"{c[YES_STATES[5]]} built and moved partly")
+    parts.append(f"{c[YES_STATES[1]]} built but didn't move")
+    if c[YES_STATES[2]]:
+        parts.append(f"{c[YES_STATES[2]]} built, waiting for their check")
+    parts.append(f"{not_built} not built" + (f" ({c[YES_STATES[3]]} overdue)" if c[YES_STATES[3]] else ""))
+    return f"Your past yes votes ({len(rows)}): " + ", ".join(parts) + "."
+
+
 def words_of(text: str) -> set[str]:
     stop = {"every", "with", "that", "this", "from", "into", "when", "your", "them", "they"}
     return {w[:-1] if w.endswith("s") else w for w in re.findall(r"[a-z]{4,}", (text or "").lower()) if w not in stop}
@@ -1730,6 +1807,16 @@ def review(no_llm: bool, model: str | None, notify: bool, days: int) -> int:
     activity("canary", {"ok": "ok", "broken": "fail"}.get(canary_state["state"], "warn"), canary_state["plain"])
     checks = fix_checks(metrics)
     decisions_all = read_json(DECISIONS, {})
+    date = started.date().isoformat()
+    # Past yes votes are checked first, so the review opens with what was built and whether it moved its number.
+    preds = evaluate_predictions(decisions_all, metrics, date, canary_state["state"] == "ok")
+    if preds:
+        write_json(DECISIONS, decisions_all)
+        activity("predictions", "ok", "; ".join(f"#{p['n']} from {p['review']}: {p['status']}" for p in preds))
+        record_outcomes(preds)
+    past_yes = yes_status(decisions_all, date)
+    activity("yes-votes", "warn" if any(r["state"] != YES_STATES[0] for r in past_yes) else "ok",
+             yes_summary(past_yes) or "no past yes votes")
     rejected = rejected_items(decisions_all)
     missed = [m for m in missed_list() if m["ts"] >= iso(started - dt.timedelta(days=31))]
     data = {
@@ -1742,6 +1829,7 @@ def review(no_llm: bool, model: str | None, notify: bool, days: int) -> int:
         "anthropic_digest": ai["anthropic"], "agent_proposals_report": ai["proposals"], "releases": ai["releases"],
         "repeated_requests_typed_by_owner": manual,
         "approved_fixes_last_weeks": checks,
+        "past_yes_votes": past_yes,
         "daily_small_fixes": daily_week(since),
         "history": review_history(started.date().isoformat()),
         "metrics_now": {k: v for k, v in metrics.items() if k != "signature_rates"} | {"metric_names": METRICS_PLAIN},
@@ -1758,7 +1846,6 @@ def review(no_llm: bool, model: str | None, notify: bool, days: int) -> int:
         activity("summary", "ok" if text else "fail", f"weekly summary by Claude: {llm_note}")
     if not text:
         text = fallback_text(patterns, ops, savers, ai, manual)
-    date = started.date().isoformat()
     items = text.get("items") or []
     repeats = find_repeats(items, patterns, rejected)
     ask, close, jev_note = (None, (lambda: None), "nothing to score") if not (items or patterns) else jev_open()
@@ -1770,11 +1857,6 @@ def review(no_llm: bool, model: str | None, notify: bool, days: int) -> int:
         importance_note = f"{NOT_SCORED}: {jev_note}"
     text["items"] = items
     activity("importance", "ok" if ask else "warn", importance_note)
-    preds = evaluate_predictions(decisions_all, metrics, date, canary_state["state"] == "ok")
-    if preds:
-        write_json(DECISIONS, decisions_all)
-        activity("predictions", "ok", "; ".join(f"#{p['n']} from {p['review']}: {p['status']}" for p in preds))
-        record_outcomes(preds)
     alarm = alarms(lock_status(), canary_state)
     for a_ in alarm:
         activity("alarm", "fail", a_)
@@ -1788,6 +1870,7 @@ def review(no_llm: bool, model: str | None, notify: bool, days: int) -> int:
            "manual": manual, "fix_checks": checks,
            "insights": {k: ins[k] for k in ("refreshed", "report_date", "sessions", "outcomes", "friction", "errors")}, "locks": locks, "safety_layer": safety_layer(), "text": text,
            "metrics": metrics, "canary": canary_state, "importance_note": importance_note, "predictions_checked": preds,
+           "yes_status": past_yes, "yes_summary": yes_summary(past_yes),
            "verdict_audit": verdict_audit(),
            "learning": {"repeats_of_rejected": repeats, "missed_last_month": len(missed)}, "alarms": alarm}
     write_json(REVIEWS / f"{date}.json", out)
@@ -1797,21 +1880,72 @@ def review(no_llm: bool, model: str | None, notify: bool, days: int) -> int:
         small = len(text.get("small_fixes") or [])
         msg = ("ALARM: " + " ".join(alarm) + " " if alarm else "") + (f"Wednesday review: {cut(text.get('headline') or '', 180)} "
                f"{n} change(s) to how we work wait for your yes/no ({small} small fixes handled daily): hivey menu -> self-improve.")
+        msg = (yes_summary(past_yes) + " " if past_yes else "") + msg   # counts only
         try:
             ok, out = send_main("From self-improve, pass on to the user: " + msg)
             activity("notify", "ok" if ok else "fail", "sent to the main hivey agent" if ok else cut(out, 200))
         except (OSError, subprocess.SubprocessError) as e:
             activity("notify", "fail", str(e))
+        send_back_missed(past_yes, preds)
     print(json.dumps({"review": str(REVIEWS / f'{date}.json'), "patterns": len(patterns),
                       "items": len(text.get("items") or []), "llm": llm_note, "importance": importance_note,
                       "canary": canary_state["state"], "alarms": alarm}, indent=1))
     return 2 if alarm else 0
 
 
-def decide(date: str, n: int, choice: str) -> dict:
+def build_message(date: str, n: int, build_by: str) -> str:
+    """Item id, date and commands only: the builder reads what to build in the review on this Mac."""
+    return (f"Build approved self-improve item {date}#{n} by {build_by}. What to build: item {n} in "
+            f"~/.hivey/evolve/reviews/{date}.json (or hivey evolve open). When it is built and tested, get a critic pass "
+            f"(hivey evolve critic review --item {date}#{n} ...), then run: hivey evolve built {date} {n} <commit>, "
+            f"and tell the user how you checked it. If a step fails or the critic blocks: find the cause, fix it and try "
+            f"once more; if it still fails, ask the user (hivey msg send human). Ask the user first for anything private "
+            f"or outward-facing.")
+
+
+def send_back_missed(rows: list[dict], preds: list[dict]) -> int:
+    """A change that was built but didn't move its number goes back to its builder, not to the user."""
+    checked = {f"{p['review']}#{p['n']}" for p in preds}
+    sent = 0
+    for r in rows:
+        if r["state"] != YES_STATES[1] or r["item"] not in checked:
+            continue
+        msg = (f"Self-improve item {r['item']} was built but missed its number: it is {r['value_at_check']}, "
+               f"expected {r['expected']} or less (details: hivey evolve open). Find out why, rework it (critic review "
+               f"again, then hivey evolve predict if the target was wrong), and say what you changed. It is yours, not the user's.")
+        try:
+            ok, out = send_agent(r["builder"], msg)
+        except (OSError, subprocess.SubprocessError) as e:
+            ok, out = False, type(e).__name__
+        activity("builder", "ok" if ok else "fail", f"{r['item']} missed its number, sent back to {r['builder']}" if ok else f"{r['item']}: not delivered")
+        sent += ok
+    return sent
+
+
+def overdue_builds(notify: bool) -> list[dict]:
+    """Daily: approved items past their build date and not built remind their builder (one message per builder)."""
+    rows = [r for r in yes_status(read_json(DECISIONS, {}), now().date().isoformat()) if r["state"] == YES_STATES[3]]
+    if notify and rows:
+        by: dict[str, list[dict]] = {}
+        for r in rows:
+            by.setdefault(r["builder"], []).append(r)
+        for builder, rs in by.items():
+            msg = ("Overdue self-improve builds (the user said yes, the build date passed): "
+                   + "; ".join(f"{r['item']} (due {r['build_by']})" for r in rs[:6])
+                   + ". Details: hivey evolve open. Build them, or tell the user why one can't be built.")
+            try:
+                ok, out = send_agent(builder, msg)
+            except (OSError, subprocess.SubprocessError) as e:
+                ok, out = False, type(e).__name__
+            activity("builder", "warn" if ok else "fail", f"{len(rs)} overdue build(s) reminded to {builder}" if ok else f"overdue reminder to {builder}: not delivered")
+    return rows
+
+
+def decide(date: str, n: int, choice: str, notify: bool = False) -> dict:
+    """Records the user's answer. A yes gets a builder and a build date; with notify the builder is told at once."""
     if choice not in ("yes", "no", "clear"):
         raise ValueError("choice: yes, no or clear")
-    if not (REVIEWS / f"{date}.json").is_file():
+    if not DAY.fullmatch(date) or not (REVIEWS / f"{date}.json").is_file():
         raise ValueError(f"no review for {date}")
     d = read_json(DECISIONS, {})
     items = d.setdefault(date, {})
@@ -1821,11 +1955,27 @@ def decide(date: str, n: int, choice: str) -> dict:
         rev = read_json(REVIEWS / f"{date}.json", {}) or {}
         its = (rev.get("text") or {}).get("items") or []
         item = its[n - 1] if 0 < n <= len(its) else {}
+        old = items.get(str(n)) or {}
         rec = {"choice": choice, "ts": iso(), "title": item.get("title")}
-        if choice == "yes":
+        if choice == "yes" and old.get("choice") == "yes":
+            rec = {**old, "ts": old.get("ts") or iso()}   # a repeated yes keeps builder, date, built mark and result
+        elif choice == "yes":
             pr = make_prediction(item, rev)
             if pr:
                 rec["prediction"] = pr
+        if choice == "yes":
+            if not _day(rec.get("build_by")):   # missing or not a date: give it a fresh one
+                rec["builder"] = builder_name()
+                rec["build_by"] = (now().date() + dt.timedelta(days=BUILD_DAYS)).isoformat()
+            if notify and not rec.get("build_sent") and not rec.get("built"):
+                try:
+                    ok, out = send_agent(rec["builder"], build_message(date, n, _day(rec["build_by"])))
+                except (OSError, subprocess.SubprocessError) as e:
+                    ok, out = False, type(e).__name__
+                if ok:
+                    rec["build_sent"] = iso()
+                activity("builder", "ok" if ok else "fail",
+                         f"#{n} from {date} goes to {builder_name(rec.get('builder'))}, build by {_day(rec['build_by'])}" if ok else f"#{n} from {date}: not delivered")
         items[str(n)] = rec
     write_json(DECISIONS, d)
     title = ""
@@ -1885,7 +2035,8 @@ def page_state(date: str | None) -> dict:
     return {"now": iso(), "status": st, "review": rev, "decisions": read_json(DECISIONS, {}).get(date or "", {}),
             "activity": tail_jsonl(ACTIVITY, 120)[::-1], "live": _live_cache["v"],
             "daily": read_json(DAILY / "seen.json", {}), "learning": learning_summary(),
-            "missed": missed_list()[-20:][::-1]}
+            "missed": missed_list()[-20:][::-1],
+            "yes_status": (ys := yes_status(read_json(DECISIONS, {}), now().date().isoformat())), "yes_summary": yes_summary(ys)}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -1931,7 +2082,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             req = {}
         try:
             if self.path == "/api/decide":
-                items = decide(str(req.get("date")), int(req.get("n")), str(req.get("choice")))
+                items = decide(str(req.get("date")), int(req.get("n")), str(req.get("choice")), notify=True)
                 return self.answer(200, json.dumps({"ok": True, "decisions": items}).encode())
             if self.path == "/api/missed":
                 rec = missed_add(str(req.get("text") or ""))
@@ -2740,7 +2891,7 @@ def main(argv: list[str]) -> int:
         print(json.dumps(set_prediction(a.date, a.n, a.metric, a.current, a.expected, a.deadline, a.plain), indent=1))
         return 0
     if a.cmd == "decide":
-        decide(a.date, a.n, a.choice)
+        decide(a.date, a.n, a.choice, notify=True)
         return 0
     ap.print_help()
     return 0
