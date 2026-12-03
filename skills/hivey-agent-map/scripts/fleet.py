@@ -522,6 +522,9 @@ Return ONLY a JSON array, one object per agent, same ids, with these keys:
           the human's requests and the recap (e.g. "Fix last night's failing jobs", "Delete old Baserow
           databases"). Name the thing being worked on: never echo a short reply such as "yes", "queue them",
           "check again" or "push it". "" when no human request is given
+  "work": "coding" when that task is about software: writing, fixing, building, testing, reviewing or
+          deploying code, apps, sites, scripts or infrastructure; "other" for everything else (research,
+          analysis, writing content, marketing, planning, data gathering)
   "bubble": one sentence it would say, first person, max 90 characters, may start with one fitting emoji
   "done": up to 3 short things it achieved in this session (max 60 characters each), newest first
   "next": what happens next or what it waits for, max 80 characters ("" if nothing)
@@ -634,7 +637,25 @@ def clean_summary(s: dict) -> dict:
            (("job", 80), ("task", 60), ("bubble", 110), ("next", 100), ("needs_you", 100), ("advice_why", 90))}
     out["done"] = [str(x)[:80] for x in (s.get("done") or []) if x][:3]
     out["advice"] = s.get("advice") if s.get("advice") in ("keep", "compact", "clear") else "keep"
+    if s.get("work") in ("coding", "other"):
+        out["work"] = s["work"]
     return out
+
+
+# words that mark a task as software work, for the coding wall when no model said (fallback summaries)
+CODE_WORDS = re.compile(
+    r"\b(code|coding|bug|fix|fixes|refactor|deploy|deployed|build|compile|test|tests|commit|push|merge|"
+    r"pull request|pr|api|endpoint|frontend|backend|database|schema|migration|script|function|repo|"
+    r"rust|python|typescript|javascript|react|next\.?js|css|html|swift|vercel|docker|ci|lint)\b", re.I)
+
+
+def work_of(summary: dict, desk: dict) -> str:
+    """"coding" or "other": the model's word, else a guess from the task's words."""
+    if summary.get("work") in ("coding", "other"):
+        return summary["work"]
+    text = " ".join([summary.get("task", ""), summary.get("job", ""),
+                     (desk.get("_log") or {}).get("last_prompt", "") or ""])
+    return "coding" if len(CODE_WORDS.findall(text)) >= 2 else "other"
 
 
 # ---------------------------------------------------------------- one refresh
@@ -1011,6 +1032,10 @@ def _run(hv: str, model: str, use_llm: bool, quick: bool = False) -> int:
             d["summary"]["task"] = ((cache.get(d["id"]) or {}).get("summary") or {}).get("task", "")
         if d["task_log"].get("title"):  # the agent named its task itself: that beats the model's guess
             d["summary"] = {**d["summary"], "task": d["task_log"]["title"], "task_by": "agent"}
+        if "work" not in d["summary"]:  # keep the model's last word on the task, else guess from its words
+            last = ((cache.get(d["id"]) or {}).get("summary") or {}).get("work")
+            d["summary"]["work"] = last if last in ("coding", "other") and d["summary"].get("by") == "fallback" \
+                else work_of(d["summary"], d)
         s = d["summary"]
         if d["status"] != "blocked" and stale_question(s, d.get("summarized_at"), d.get("_prompt_at", "")):
             d["summary"] = s = {**s, "needs_you": ""}

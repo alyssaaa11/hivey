@@ -725,6 +725,10 @@ function setRoomTheme(id) {
   fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [key]: id }) }).catch(() => {});
   renderRoom();
 }
+// a wall's title strip, inside its glass at the top: a glowing icon badge, the name, the count, a scan line
+// (on the left wall it starts at the edge nearest the middle, so it stays in view)
+const wallHead = (icon, name, n, tip) =>
+  `<div class="whead" title="${tip}"><span class="wico">${icon}</span><span class="wname">${name}</span><span class="wcnt">${n}</span><span class="wline"></span></div>`;
 function renderRoom() {
   if (document.activeElement?.matches?.('#room [data-goal], #room .newsess input')) return;  // you are typing an Auto Mode goal
   const tasksMode = ui.view === 'tasks';  // 📋 Tasks: the same room, one card per task you started
@@ -734,13 +738,15 @@ function renderRoom() {
   const counts = Object.fromEntries(ROOM_TABS.map(([k]) => [k, list.filter(a => roomOf(a) === k).length]));
   const here = tasksMode ? tasks.map(t => t.a) : list.filter(a => roomOf(a) === ui.roomTab).sort((x, y) => order[tone(x)] - order[tone(y)] || x.name.localeCompare(y.name));
   if (roomPick && !here.some(a => a.id === roomPick)) roomPick = null;
-  // whole groups go to a wall, nearest the pedestal first, to whichever wall has fewer agents so far
+  // whole groups go to a wall by what their task is about: 💻 coding on the left, 🔬 research and
+  // everything else on the right (the fleet's summary says, fleet.py work_of); a card you dragged to a
+  // wall stays there
   const left = [], right = [];
-  let nl = 0, nr = 0;
   const groups = tasksMode ? here.map(a => [a]) : roomGroups(here), spotOf = g => !tasksMode && ui.spots?.[baseName(g[0])];
   const cluster = tasksMode ? g => taskTile(taskOf.get(g[0].id)) : roomCluster;
-  groups.filter(spotOf).forEach(g => { if (spotOf(g).w === 'left') { left.push(g); nl += g.length; } else { right.push(g); nr += g.length; } });
-  groups.filter(g => !spotOf(g)).forEach(g => { if (nl <= nr) { left.push(g); nl += g.length; } else { right.push(g); nr += g.length; } });
+  const coding = g => g.some(a => a.summary?.work === 'coding');
+  groups.forEach(g => ((spotOf(g) ? spotOf(g).w === 'left' : coding(g)) ? left : right).push(g));
+  const nOf = list => list.reduce((n, g) => n + g.length, 0);
   const pick = here.find(a => a.id === roomPick);
   const room = $('#room');
   room.innerHTML = `<div class="rtabs">${sessPicker()}${tasksMode ? taskTabs(allTasks) : ROOM_TABS.map(([k, label, tip]) =>
@@ -752,13 +758,13 @@ function renderRoom() {
       ${roomTheme()[0] !== 'grid' ? `<div class="backdrop" style="background-image:url('${bgUrl(roomTheme()[0])}')"></div>` : ''}
       <div class="shell"><div class="ceiling"></div><div class="backwall"></div><div class="floor"></div></div>
       <div class="rig">
-        <div class="wall left" data-wall="left">${left.map(cluster).join('')}</div>
+        <div class="wall left" data-wall="left">${wallHead('💻', 'Coding', nOf(left), 'Agents whose current task is about code: writing, fixing, building, deploying')}${left.map(cluster).join('')}</div>
         <div class="center${pick ? ' ' + tone(pick) : ''}"><div class="beam"></div><div class="parts">${PARTS}</div>
           ${roomStage(pick, tasksMode ? taskOf.get(pick?.id) || 'tasks' : null)}<div class="pedestal"><i></i><i></i><i></i><i></i></div></div>
-        <div class="wall right" data-wall="right">${right.map(cluster).join('')}</div>
+        <div class="wall right" data-wall="right">${wallHead('🔬', 'Research &amp; other', nOf(right), 'Agents on research, writing, analysis and everything else')}${right.map(cluster).join('')}</div>
       </div>
       ${here.length ? '' : `<div class="nobody">${tasksMode ? `No ${{ active: 'active', scheduled: 'scheduled', off: 'stopped' }[ui.taskTab]} tasks${ui.hvSession ? ' in session ' + esc(sessLabel(ui.hvSession)) : ''}` : `${ui.roomTab === 'off' ? 'No agent is off' : 'No active agents'}${ui.hvSession ? ' in session ' + esc(sessLabel(ui.hvSession)) : ''}`}</div>`}
-      <div class="rhint">${tasksMode ? 'click a task to see it in the middle · double-click to open its agent in hivey · drag' : 'drag a card to pin it on a wall · drag'} elsewhere to look around · wheel to move closer · double-click the floor to reset · ⌘← ⌘→ next card · ⌘R refreshes</div>
+      <div class="rhint">${tasksMode ? 'click a task to see it in the middle · double-click to open its agent in hivey · drag' : 'drag a card to the other wall to keep it there · drag'} elsewhere to look around · wheel to move closer · double-click the floor to reset · ⌘← ⌘→ next card · ⌘R refreshes</div>
     </div>`;
   if (pick && roomShown !== pick.id) sayIt(pick);
   if (!pick) voice?.pause();
