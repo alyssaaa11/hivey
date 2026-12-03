@@ -19,12 +19,23 @@ export const EXPLAIN_PROMPT =
 
 const EXPLAIN_BUTTON: ChatButton = { id: "explain", label: "🎨 Explain better", kind: "prompt", prompt: EXPLAIN_PROMPT };
 
+export const WIKI_PROMPT =
+  "File what you found in this conversation into your wiki with the hivey-wiki-ingest skill (/hivey-wiki-ingest): the findings, decisions, sources and open questions, as new or updated wiki pages, then the index and log. Leave out chit-chat and anything already in the wiki. When done, list the pages you created or changed. If you have no wiki yet, say so and ask whether to create one with /hivey-create-wiki.";
+
+const WIKI_BUTTON: ChatButton = { id: "wiki", label: "📚 File to wiki", kind: "prompt", prompt: WIKI_PROMPT };
+
 export const DEFAULT_CHAT_BUTTONS: ChatButton[] = [
   { id: "status", label: "📋 Status", kind: "prompt", prompt: STATUS_PROMPT },
   { id: "compact", label: "🗜 Compact", kind: "compact" },
   { id: "clear", label: "🧹 Clear", kind: "clear" },
   EXPLAIN_BUTTON,
+  WIKI_BUTTON,
 ];
+
+/** Buttons added to the defaults after people saved their own list: each is added to a saved list
+ *  once (at the end), and stays gone if they remove it afterwards. */
+const LATER_DEFAULTS: ChatButton[] = [WIKI_BUTTON];
+const ADDED_KEY = "superapp.chatButtons.added";
 
 const KEY = "superapp.chatButtons.v1";
 const EVENT = "superapp-chat-buttons";
@@ -36,6 +47,13 @@ export function loadChatButtons(): ChatButton[] {
       // The old Advisor picker (the advisor is always Fable now, set by `hivey migrate`) becomes
       // the Explain button, in the same place.
       const list = v.map((b) => (b && b.kind === "advisor" ? (v.some((x) => x?.id === "explain") ? null : EXPLAIN_BUTTON) : b));
+      const added: string[] = JSON.parse(localStorage.getItem(ADDED_KEY) ?? "[]");
+      const fresh = LATER_DEFAULTS.filter((d) => !added.includes(d.id));
+      if (fresh.length) {
+        for (const d of fresh) if (!list.some((b) => b?.id === d.id)) list.push(d);
+        localStorage.setItem(KEY, JSON.stringify(list.filter(Boolean)));
+        localStorage.setItem(ADDED_KEY, JSON.stringify([...added, ...fresh.map((d) => d.id)]));
+      }
       return list.filter(
         (b): b is ChatButton =>
           b && typeof b.id === "string" && typeof b.label === "string" &&

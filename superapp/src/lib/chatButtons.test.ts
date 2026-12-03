@@ -12,7 +12,7 @@ describe("loadChatButtons", () => {
   beforeEach(() => store.clear());
 
   it("has Explain better in place of the Advisor picker by default", () => {
-    expect(DEFAULT_CHAT_BUTTONS.map((b) => b.id)).toEqual(["status", "compact", "clear", "explain"]);
+    expect(DEFAULT_CHAT_BUTTONS.map((b) => b.id)).toEqual(["status", "compact", "clear", "explain", "wiki"]);
   });
 
   it("turns a saved Advisor picker into Explain better, in the same place", () => {
@@ -20,7 +20,7 @@ describe("loadChatButtons", () => {
       { id: "advisor", label: "🧠 Advisor…", kind: "advisor" },
       { id: "status", label: "📋 Status", kind: "prompt", prompt: "s" },
     ]));
-    expect(loadChatButtons().map((b) => b.id)).toEqual(["explain", "status"]);
+    expect(loadChatButtons().map((b) => b.id)).toEqual(["explain", "status", "wiki"]);
   });
 
   it("drops the Advisor picker when Explain better is already there", () => {
@@ -28,6 +28,13 @@ describe("loadChatButtons", () => {
       { id: "explain", label: "Mine", kind: "prompt", prompt: "e" },
       { id: "advisor", label: "🧠 Advisor…", kind: "advisor" },
     ]));
-    expect(loadChatButtons().map((b) => b.label)).toEqual(["Mine"]);
+    expect(loadChatButtons().map((b) => b.label)).toEqual(["Mine", "📚 File to wiki"]);
+  });
+
+  it("adds File to wiki to a saved list once, and leaves it out after it was removed", () => {
+    store.set("superapp.chatButtons.v1", JSON.stringify([{ id: "status", label: "📋 Status", kind: "prompt", prompt: "s" }]));
+    expect(loadChatButtons().map((b) => b.id)).toEqual(["status", "wiki"]);
+    store.set("superapp.chatButtons.v1", JSON.stringify([{ id: "status", label: "📋 Status", kind: "prompt", prompt: "s" }]));
+    expect(loadChatButtons().map((b) => b.id)).toEqual(["status"]);
   });
 });

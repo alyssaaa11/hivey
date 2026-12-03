@@ -395,7 +395,7 @@ function ChatButtonsCard() {
         <span className="cb-acts"><button className="primary" disabled={!name.trim() || !prompt.trim()} onClick={add}>Add</button></span>
       </div>
       <div className="set-row">
-        <span className="muted small">Back to Status, Compact, Clear and Explain better.</span>
+        <span className="muted small">Back to Status, Compact, Clear, Explain better and File to wiki.</span>
         <button onClick={() => resetChatButtons()}>Reset to defaults</button>
       </div>
     </div>
