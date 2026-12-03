@@ -278,7 +278,7 @@ function AgentView({ a, detailsMode, openDetails, onMoved }: { a: AgentChat; det
       <ColumnHandles />
       <div className="scroll" ref={ref} onScroll={onScroll}>
         {a.kind && a.kind !== "claude" && <div className="muted">Rich transcripts are read from Claude Code session logs; this chat runs on {a.kind}.</div>}
-        <Conversation messages={chat.messages} label={a.title} onReply={a.outside || pending ? undefined : send} />
+        <Conversation messages={chat.messages} label={a.title} onReply={a.outside || pending ? undefined : send} working={a.status === "working" && !pending} />
         {pending && <QuestionCard key={pending.tool_use_id ?? JSON.stringify(pending.questions)} q={pending} label={a.title} onSend={a.outside ? undefined : answer} />}
         {note && <div className="muted small">{note}</div>}
       </div>

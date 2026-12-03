@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Block, Msg } from "../lib/claude";
 import { findMedia, type MediaRef } from "../lib/media";
 import { Markdown } from "./Markdown";
@@ -139,6 +139,39 @@ function BusNote({ m }: { m: BusMessage }) {
   );
 }
 
+/** While the agent works: three bouncing dots, what it is doing now and for how long, so a quiet
+ *  stretch never looks stalled. The clock counts from when you opened the chat or it started. */
+function WorkingNow({ step }: { step: string }) {
+  const [start] = useState(() => Date.now());
+  const [now, setNow] = useState(start);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const secs = Math.floor((now - start) / 1000);
+  const took = secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s`;
+  return (
+    <div className="working-now" role="status">
+      <span className="wdots"><i /><i /><i /></span>
+      <span className="wstep">{step}</span>
+      <span className="wtime">{took}</span>
+    </div>
+  );
+}
+
+/** What the agent is doing right now: its running step, else "Thinking…". */
+function currentStep(messages: Msg[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role !== "assistant") break;
+    for (let j = m.blocks.length - 1; j >= 0; j--) {
+      const b = m.blocks[j];
+      if (b.kind === "tool" && b.result === undefined) return `${b.name}: ${summarize(b.input) || "working…"}`;
+    }
+  }
+  return "Thinking…";
+}
+
 /** A compaction: one divider line; click it to read the summary the agent carries on from. */
 function CompactNote({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
@@ -169,7 +202,7 @@ function QuickReplies({ text, onReply }: { text: string; onReply: (t: string) =>
   );
 }
 
-export function Conversation({ messages, label, onReply }: { messages: Msg[]; label?: string; onReply?: (t: string) => void }) {
+export function Conversation({ messages, label, onReply, working }: { messages: Msg[]; label?: string; onReply?: (t: string) => void; working?: boolean }) {
   const seen = new Set<string>();
   const name = label ?? "Claude";
   const all = turns(messages);
@@ -198,7 +231,8 @@ export function Conversation({ messages, label, onReply }: { messages: Msg[]; la
             </div>
           );
         }
-        const live = t.some((m) => m.streaming);
+        // an agent in a pane never streams: its status says it is working on this last turn
+        const live = t.some((m) => m.streaming) || (!!working && ti === all.length - 1);
         return (
           <div key={first.id} className="msg assistant">
             <div className="who">
@@ -222,6 +256,7 @@ export function Conversation({ messages, label, onReply }: { messages: Msg[]; la
           </div>
         );
       })}
+      {working && <WorkingNow step={currentStep(messages)} />}
     </>
   );
 }
