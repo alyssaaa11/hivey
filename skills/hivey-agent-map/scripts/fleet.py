@@ -115,6 +115,27 @@ def hv_sessions(hv: str) -> list[dict]:
     return out
 
 
+def swarm_schedules(sessions: list[dict]) -> dict:
+    """(hivey session, workspace id) → that swarm's schedules ([{id, at, every_secs, to, last_run, created}]), read
+    from each registered swarm's <root>/.swarm/schedules.json; the cards show them as ⏰."""
+    out = {}
+    for hs in sessions:
+        try:
+            roots = json.loads((Path(hs.get("dir") or "") / "swarms.json").read_text()).get("roots") or []
+        except (OSError, ValueError, AttributeError):
+            continue
+        for root in roots:
+            try:
+                man = json.loads((Path(root) / ".swarm" / "agents.json").read_text())
+                got = json.loads((Path(root) / ".swarm" / "schedules.json").read_text()).get("schedules") or []
+            except (OSError, ValueError, AttributeError):
+                continue
+            keep = [{k: x.get(k) for k in ("id", "at", "every_secs", "to", "last_run", "created")} for x in got if isinstance(x, dict)]
+            if keep and man.get("workspace_id"):
+                out[(hs["name"], man["workspace_id"])] = keep
+    return out
+
+
 def spaces(hv: str, sock: str | None = None) -> dict:
     """workspace id → {label, emoji, name, about}."""
     out = {}
@@ -928,6 +949,11 @@ def _run(hv: str, model: str, use_llm: bool, quick: bool = False) -> int:
     start = time.time()
     sessions = hv_sessions(hv)
     people = collect(hv, sessions)
+    sched = swarm_schedules(sessions)
+    for d in people:  # the swarm's schedules go on its master's card (not on its extra sessions)
+        got = sched.get((d.get("hv_session"), d.get("workspace"))) if d.get("role") != "session" else None
+        if got:
+            d["schedules"] = got
     try:
         cache = json.loads(CACHE.read_text())
     except (OSError, ValueError):

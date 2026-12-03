@@ -28,7 +28,10 @@ const ui = JSON.parse(localStorage.getItem('hv-fleet-ship') || localStorage.getI
 // the 3D spaceship view is switched off: its code stays, but no tab or key opens it
 const VIEWS = ['room', 'board', 'list', 'jobs', 'dash', 'evolve', 'tasks'];
 if (!VIEWS.includes(ui.view)) ui.view = 'room';
-ui.roomTab ||= 'running';
+// the Agents room has two groups now: active (running, paused, scheduled) and off (hibernated, closed)
+ui.roomTab = { running: 'active', paused: 'active', hibernated: 'off', closed: 'off' }[ui.roomTab] || ui.roomTab;
+if (!['active', 'off'].includes(ui.roomTab)) ui.roomTab = 'active';
+ui.hvSession ??= '';  // the session bar: '' every session, else only that hivey session's agents
 let health = null, healthAt = 0;  // failing scheduled jobs (pollHealth)
 // ?embed=1: shown inside another app (superapp) that has its own menu: no header, the views get the height
 const EMBED = new URLSearchParams(location.search).get('embed') === '1' && window.parent !== window;
@@ -41,7 +44,7 @@ if (EMBED) document.documentElement.classList.add('embed');
 { const v = new URLSearchParams(location.search).get('view'); if (VIEWS.includes(v)) ui.view = v; if (v) history.replaceState(null, '', location.pathname); }  // ?view=jobs from the menu or a jobs page
 ui.filter = null;  // a status filter lasts until reload: a reload always shows every agent
 if (ui.toon === undefined) ui.toon = false;
-const save = () => localStorage.setItem('hv-fleet-ship', JSON.stringify({ view: ui.view, roomTab: ui.roomTab, voice: ui.voice, toon: ui.toon, music: ui.music, ships: ui.ships, spots: ui.spots, roomTheme: ui.roomTheme, tasksTheme: ui.tasksTheme, pageThemes: ui.pageThemes, space: ui.space, track: ui.track }));
+const save = () => localStorage.setItem('hv-fleet-ship', JSON.stringify({ view: ui.view, roomTab: ui.roomTab, voice: ui.voice, toon: ui.toon, music: ui.music, ships: ui.ships, spots: ui.spots, hvSession: ui.hvSession, pinnedSessions: ui.pinnedSessions, taskTab: ui.taskTab, roomTheme: ui.roomTheme, tasksTheme: ui.tasksTheme, pageThemes: ui.pageThemes, space: ui.space, track: ui.track }));
 // ship positions also live on the fleet server, so every browser opens the fleet where you left it
 const saveSpots = () => { save(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ spots: ui.spots || {} }) }).catch(() => {}); };
 const saveShips = () => { save(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ships: ui.ships || {} }) }).catch(() => {}); };
@@ -79,7 +82,10 @@ function claudeMdBadge(a) {
   return ` <span class="badge md" title="${esc(m.path)}: ${m.chars} chars, Claude Code warns above ${m.limit}. 🧽 Clean CLAUDE.md shortens it with Opus and restarts the agent.">⚠ CLAUDE.md ${kchars(m.chars)} / ${kchars(m.limit)}</span>`;
 }
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2600); }
+// the hivey session an agent lives in ('' for chats outside hivey and hivey app chats: only under All)
+const sessOf = a => a.outside || a.superapp ? '' : (a.hv_session || 'default');
 function visible(a) {
+  if (ui.hvSession && sessOf(a) !== ui.hvSession) return false;
   if (ui.filter) {
     if (ui.filter in STATUS && a.status !== ui.filter) return false;
     if ((ui.filter === 'compact' || ui.filter === 'clear') && a.summary?.advice !== ui.filter) return false;
@@ -322,7 +328,7 @@ function card(a) {
   return `<div class="card ${esc(a.status)}${asks}" data-id="${esc(a.id)}" title="Click: open in hivey · right-click: details">
     <div class="top"><div class="avatar" style="--hue1:hsl(${h} 70% 62%);--hue2:hsl(${h} 55% 32%)">${esc(a.emoji)}<span class="st" style="background:${S.color}"></span></div>
       <div style="min-width:0"><div class="name">${esc(a.name)}</div>
-      <div class="meta">${S.emoji} ${a.hibernated ? '💤 Hibernated' : a.status === 'blocked' || asks ? needLabel(a) : S.label} · ${esc(a.cli)}${a.model ? ' · ' + esc(model(a.model)) : ''}${a.team?.length ? ` · 👥 ${a.team.length}` : ''} · ${ago(a.last_activity)}</div></div></div>
+      <div class="meta">${a.schedules?.length ? `<span title="${esc(schedTip(a))}">⏰</span> ` : ''}${S.emoji} ${a.hibernated ? '💤 Hibernated' : a.status === 'blocked' || asks ? needLabel(a) : S.label} · ${esc(a.cli)}${a.model ? ' · ' + esc(model(a.model)) : ''}${a.team?.length ? ` · 👥 ${a.team.length}` : ''} · ${ago(a.last_activity)}</div></div></div>
     <div class="say">${esc(s.bubble || '…')}</div>
     <div class="job">📌 ${esc(s.job || '')}</div>
     ${s.needs_you ? `<div class="need">✋ ${esc(s.needs_you)}</div>` : ''}
@@ -334,27 +340,21 @@ function card(a) {
     ${actionButtons(a)}</div>`;
 }
 function renderBoard() {
-  const list = agents.filter(visible);
-  const groups = [['blocked', '✋ Needs you'], ['working', '⚡ Working now'], ['done', '✅ Finished: review'], ['idle', '💤 Idle']];
+  const all = agents.filter(visible), list = all.filter(a => roomOf(a) === 'active'), off = all.filter(a => roomOf(a) === 'off');
+  const groups = [['blocked', '✋ Needs you'], ['working', '⚡ Working now'], ['done', '✅ Finished: review'], ['idle', '⏸ Idle']];
   const other = list.filter(a => !STATUS[a.status]);
-  $('#board').innerHTML = list.length ? groups.map(([k, t]) => {
-    const g = list.filter(a => a.status === k);
-    return g.length ? `<div class="section"><h2>${t} <span>· ${g.length}</span></h2><div class="grid">${g.map(card).join('')}</div></div>` : '';
-  }).join('') + (other.length ? `<div class="section"><h2>Other · ${other.length}</h2><div class="grid">${other.map(card).join('')}</div></div>` : '')
+  const sec = (t, g, cls = '') => g.length ? `<div class="section${cls}"><h2>${t} <span>· ${g.length}</span></h2><div class="grid">${g.map(card).join('')}</div></div>` : '';
+  $('#board').innerHTML = all.length ? groups.map(([k, t]) => sec(t, list.filter(a => a.status === k))).join('') + sec('Other', other) +
+    sec('💤 Off: hibernated or closed, no process', off, ' offsec')
     : '<div class="empty">No agent matches.</div>';
   $('#board').insertAdjacentHTML('beforeend', '<div class="bhint">click a card to open its agent in hivey · ⌘R refreshes</div>');
   wireActions($('#board'));
 }
 // ---------------------------------------------------------------- tasks: what you started
-// One row per agent you typed to in the last 1, 3 or 7 days (fleet.py's you_at: your own prompts, not bus
-// messages or scheduled checks), grouped by where it stands; paused and stopped ones stay on the list.
-const TASK_DAYS = [1, 3, 7];
+// One card per agent with the task it is on (its title from the task log or the model), in three groups:
+// active (its process runs), scheduled (⏰ waits for its next scheduled run) and off (no process).
 const TASK_STAGES = [['needs', '✋ Needs you', 'var(--block)'], ['working', '⚡ Working now', 'var(--work)'],
   ['review', '✅ Ready for your review', 'var(--done)'], ['paused', '⏸ Paused', 'var(--idle)']];
-const lsGet = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
-const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { } };
-let taskDays = +lsGet('hv-fleet-task-days', '1'); if (!TASK_DAYS.includes(taskDays)) taskDays = 1;
-let taskAuto = lsGet('hv-fleet-task-auto', '0') === '1';
 function taskStage(a) {
   if (a.asleep || a.hibernated) return 'paused';
   if (a.status === 'blocked' || (a.status !== 'working' && a.summary?.needs_you)) return 'needs';
@@ -368,13 +368,25 @@ function taskWhen(iso) {
   if (now - d < 6 * 86400e3) return d.toLocaleDateString([], { weekday: 'short' }) + ' ' + hm;
   return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
-function myTasks(days = taskDays, auto = taskAuto) {
-  const since = Date.now() - days * 86400e3, order = Object.fromEntries(TASK_STAGES.map(([k], i) => [k, i]));
+// the Tasks room's three groups: active (its process is running and it is on something, or idle with no
+// schedule), scheduled (⏰: waiting for its next scheduled run, hibernated or not) and off (no process)
+ui.taskTab = ['active', 'scheduled', 'off'].includes(ui.taskTab) ? ui.taskTab : 'active';
+const TASK_TABS = [
+  ['active', '⚡ Active', 'Its process is running: working, waiting for your answer, done with results to review, or idle.'],
+  ['scheduled', '⏰ Scheduled', 'Runs on a schedule (hivey swarm schedule): between runs it waits, or hibernates, until hivey wakes it. Hover ⏰ for its schedules.'],
+  ['off', '💤 Off', 'No process: hibernated after sitting idle, or its hivey session is stopped. Opening it wakes it with the same conversation.'],
+];
+function taskGroup(a) {
+  if (a.asleep) return 'off';
+  if (a.schedules?.length && (a.hibernated || tone(a) === 'idle')) return 'scheduled';
+  return a.hibernated ? 'off' : 'active';
+}
+function myTasks() {
+  const order = Object.fromEntries(TASK_STAGES.map(([k], i) => [k, i]));
   return agents.filter(visible).map(a => {
-    const mine = Date.parse(a.you_at || '') >= since;
-    const at = mine ? a.you_at : a.last_activity;
-    return (mine || (auto && Date.parse(at || '') >= since)) ? { a, mine, at, stage: taskStage(a) } : null;
-  }).filter(Boolean).sort((x, y) => order[x.stage] - order[y.stage] || Date.parse(y.at) - Date.parse(x.at));
+    const mine = !!a.you_at && Date.parse(a.you_at) >= Date.parse(a.last_activity || '') - 6 * 3600e3;
+    return { a, mine, at: mine ? a.you_at : a.last_activity, stage: taskStage(a), group: taskGroup(a) };
+  }).sort((x, y) => order[x.stage] - order[y.stage] || (Date.parse(y.at) || 0) - (Date.parse(x.at) || 0));
 }
 const saidText = t => { const x = String(t || '').replace(/\[Image #\d+\]\s*/g, '🖼 ').replace(/\s+/g, ' ').trim(); return /^(🖼\s*)+$/.test(x) ? '🖼 an image' : x; };
 // the task in a few words: the title the agent wrote in the task log (`hivey task start`), else the one the model
@@ -394,16 +406,15 @@ function taskLabel(t) {
 function taskTile(t) {
   const a = t.a;
   return `<button class="tile task ${tone(a)}${t.mine ? '' : ' auto'}${roomPick === a.id ? ' picked' : ''}" data-pick="${esc(a.id)}" title="${esc(a.name)}${t.mine ? ' · you asked: ' + esc(saidText(a.you_said)) : ' · ran on its own'}${a.task_log?.title ? ' · title written by the agent' : ''}">
-    <span class="tw">${esc(a.emoji)} ${esc(a.name)}</span><span class="tt">${esc(taskTitle(t))}</span>
-    <span class="sl"><i></i>${taskLabel(t)}</span></button>`;
+    ${schedBadge(a)}<span class="tw">${esc(a.emoji)} ${esc(a.name)}</span><span class="tt">${esc(taskTitle(t))}</span>
+    <span class="sl"><i></i>${t.group === 'scheduled' ? schedLine(a) : taskLabel(t)}</span></button>`;
 }
 // the Tasks room's tabs: how far back to look, and whether agents that ran on their own count
-function taskTabs(list) {
-  const mine = list.filter(t => t.mine).length;
-  return `<span class="tcount" data-tip="Tasks are the agents you typed a prompt to (in its terminal or from Slack); a schedule or another agent's message does not count.">📋 <b>${mine}</b> task${mine === 1 ? '' : 's'} you started</span>
-    ${TASK_DAYS.map(d => `<button data-days="${d}" class="${d === taskDays ? 'on' : ''}" title="Tasks you started in the last ${d === 1 ? '24 hours' : d + ' days'}">${d} day${d > 1 ? 's' : ''}</button>`).join('')}
-    <button data-auto class="vt ${taskAuto ? 'on' : ''}" title="Also show agents that ran on their own: schedules, messages from other agents">${taskAuto ? '☑' : '☐'} automatic runs${list.length > mine ? ` <b>${list.length - mine}</b>` : ''}</button>`;
+function taskTabs(all) {
+  return TASK_TABS.map(([k, label, tip]) => `<button data-ttab="${k}" class="${ui.taskTab === k ? 'on' : ''}" data-tip="${esc(tip)}">${label} <b>${all.filter(t => t.group === k).length}</b></button>`).join('');
 }
+// a scheduled task's card says what runs next instead of when you asked
+const schedLine = a => { const n = nextRuns(a); return n.length ? `⏰ ${esc(n[0].id)} · next ${esc(whenRun(n[0].t))}${n.length > 1 ? ` · +${n.length - 1}` : ''}` : ''; };
 
 let sortKey = 'status', sortDir = 1;
 function renderList() {
@@ -448,16 +459,34 @@ ui.voice ??= true;
 const PARTS = Array.from({ length: 16 }, (_, i) => `<i style="left:${(i * 37) % 100}%;--d:${3 + (i * 7) % 4}s;--w:${(i * 0.53) % 4}s"></i>`).join('');
 // the room's tabs, with the legend shown when you hover each one
 const ROOM_TABS = [
-  ['running', '⚡ Running', 'Working now, waiting for your answer (amber), or done: finished with new results you have not looked at yet (blue).'],
-  ['paused', '⏸ Paused', 'Running in hivey but idle: nothing new and nothing to answer. Send it a message to give it work.'],
-  ['hibernated', '💤 Hibernated', 'Stopped by hivey after sitting idle, to free memory. Its pane and conversation are kept: opening it wakes it with the same conversation.'],
-  ['closed', '⏹ Closed', 'Its whole hivey session is stopped. Opening it starts that session again with its agents.'],
+  ['active', '⚡ Active', 'Has a process: working (green), waiting for your answer (amber), done with results you have not looked at (blue), or idle (grey). ⏰ agents run on a schedule: they count as active even while hibernated between runs, since hivey wakes them for each run.'],
+  ['off', '💤 Off', 'No process: hibernated by hivey after sitting idle (opening it wakes it with the same conversation), or closed because its whole hivey session is stopped (opening it starts the session again).'],
 ];
-function roomOf(a) {
-  if (a.asleep) return 'closed';
-  if (a.hibernated) return 'hibernated';
-  return a.status === 'idle' && !a.summary?.needs_you ? 'paused' : 'running';
+// active: it has a process, or hivey wakes it on a schedule (a stopped session runs no schedules)
+const roomOf = a => a.asleep || (a.hibernated && !a.schedules?.length) ? 'off' : 'active';
+// ⏰ a swarm's schedules: when the next one runs ("06:00", "Thu 09:00", "due"), soonest first
+function nextRuns(a) {
+  const now = Date.now(), today = new Date().toLocaleDateString('sv');
+  return (a.schedules || []).map(x => {
+    let t = null;
+    if (x.at) {
+      const [h, m] = x.at.split(':').map(Number), d = new Date(); d.setHours(h, m || 0, 0, 0);
+      if (d.getTime() <= now || x.last_day === today) d.setDate(d.getDate() + 1);
+      t = d.getTime();
+    } else if (x.every_secs) t = ((x.last_run || x.created || 0) + x.every_secs) * 1000;
+    return { ...x, t };
+  }).filter(x => x.t).sort((x, y) => x.t - y.t);
 }
+function whenRun(t) {
+  if (t <= Date.now() + 60e3) return 'due now';
+  const d = new Date(t), hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === new Date().toDateString()) return hm;
+  if (t - Date.now() < 6 * 86400e3) return d.toLocaleDateString([], { weekday: 'short' }) + ' ' + hm;
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
+}
+const schedTip = a => nextRuns(a).map(x => `⏰ ${x.id}: ${x.at ? 'daily at ' + x.at : 'every ' + ktime(x.every_secs)}, next ${whenRun(x.t)}`).join('\n');
+const ktime = s => s % 86400 === 0 ? s / 86400 + 'd' : s % 3600 === 0 ? s / 3600 + 'h' : Math.round(s / 60) + 'm';
+const schedBadge = a => a.schedules?.length ? `<span class="schedbadge" title="${esc(schedTip(a))}">⏰</span>` : '';
 function tone(a) {
   if (a.asleep) return 'closed';
   if (a.hibernated) return 'idle';  // stopped by hivey while idle: paused, it wakes when opened
@@ -479,12 +508,14 @@ function needLabel(a) {
   if (/yes|go ahead|deploy|publish|confirm/.test(t)) return 'Say yes or no';
   return 'Has a question';
 }
-const toneLabel = a => a.hibernated ? '💤 Hibernated' : tone(a) === 'needs' ? needLabel(a) : TONE_LABEL[tone(a)];
+// an idle or hibernated agent on a schedule says when it runs next instead
+const toneLabel = a => { const n = a.schedules?.length && !a.asleep && (a.hibernated || tone(a) === 'idle') && nextRuns(a)[0];
+  return n ? `⏰ Next ${whenRun(n.t)}` : a.hibernated ? '💤 Hibernated' : tone(a) === 'needs' ? needLabel(a) : TONE_LABEL[tone(a)]; };
 function roomTile(a, sub = false, pin = '') {
   const t = tone(a);
   const label = sub ? (a.name.split(' · ').slice(1).join(' · ') || a.name) : a.name;
   return `<button class="tile ${t}${sub ? ' sub' : ''}${roomPick === a.id ? ' picked' : ''}"${pin} data-pick="${esc(a.id)}" title="${esc(a.name)}: ${esc(a.summary?.bubble || '')}">
-    ${a.auto && !sub ? `<span class="autobadge" title="Auto Mode: ${esc(autoLeft(a))} left">🤖</span>` : ''}${sub ? '' : newBtn(a)}<span class="ic">${esc(a.emoji)}</span><span class="nm">${esc(label)}</span>
+    ${a.auto && !sub ? `<span class="autobadge" title="Auto Mode: ${esc(autoLeft(a))} left">🤖</span>` : sub ? '' : schedBadge(a)}${sub ? '' : newBtn(a)}<span class="ic">${esc(a.emoji)}</span><span class="nm">${esc(label)}</span>
     <span class="sl"><i></i>${sub ? '' : toneLabel(a)}</span></button>`;
 }
 // ＋ on a card: start one more session of that agent, fresh, in a new tab of its space (not for hivey app
@@ -694,9 +725,9 @@ function setRoomTheme(id) {
   renderRoom();
 }
 function renderRoom() {
-  if (document.activeElement?.matches?.('#room [data-goal]')) return;  // you are typing an Auto Mode goal
+  if (document.activeElement?.matches?.('#room [data-goal], #room .newsess input')) return;  // you are typing an Auto Mode goal
   const tasksMode = ui.view === 'tasks';  // 📋 Tasks: the same room, one card per task you started
-  const list = agents.filter(visible), tasks = tasksMode ? myTasks() : [];
+  const list = agents.filter(visible), allTasks = tasksMode ? myTasks() : [], tasks = allTasks.filter(t => t.group === ui.taskTab);
   const taskOf = new Map(tasks.map(t => [t.a.id, t]));
   const order = { needs: 0, working: 1, done: 2, idle: 3, closed: 4 };
   const counts = Object.fromEntries(ROOM_TABS.map(([k]) => [k, list.filter(a => roomOf(a) === k).length]));
@@ -711,7 +742,7 @@ function renderRoom() {
   groups.filter(g => !spotOf(g)).forEach(g => { if (nl <= nr) { left.push(g); nl += g.length; } else { right.push(g); nr += g.length; } });
   const pick = here.find(a => a.id === roomPick);
   const room = $('#room');
-  room.innerHTML = `<div class="rtabs">${tasksMode ? taskTabs(tasks) : ROOM_TABS.map(([k, label, tip]) =>
+  room.innerHTML = `<div class="rtabs">${sessPicker()}${tasksMode ? taskTabs(allTasks) : ROOM_TABS.map(([k, label, tip]) =>
       `<button data-rtab="${k}" class="${ui.roomTab === k ? 'on' : ''}" data-tip="${esc(tip)}">${label} <b>${counts[k]}</b></button>`).join('')}
       ${!tasksMode && Object.keys(ui.spots || {}).length ? '<button data-unpin class="vt" title="Forget where you dragged the cards: every card goes back to its automatic place">↺ Auto layout</button>' : ''}
       <select data-theme class="vt rtheme" title="This view's backdrop (Agents and Tasks each keep their own)">${ROOM_THEMES.map(([k, label]) => `<option value="${k}"${roomTheme()[0] === k ? ' selected' : ''}>${label}</option>`).join('')}</select>
@@ -725,7 +756,7 @@ function renderRoom() {
           ${roomStage(pick, tasksMode ? taskOf.get(pick?.id) || 'tasks' : null)}<div class="pedestal"><i></i><i></i><i></i><i></i></div></div>
         <div class="wall right" data-wall="right">${right.map(cluster).join('')}</div>
       </div>
-      ${here.length ? '' : `<div class="nobody">${tasksMode ? `Nothing you started in the last ${taskDays === 1 ? '24 hours' : taskDays + ' days'}. Try 3 or 7 days.` : `No ${ui.roomTab} agents`}</div>`}
+      ${here.length ? '' : `<div class="nobody">${tasksMode ? `No ${{ active: 'active', scheduled: 'scheduled', off: 'stopped' }[ui.taskTab]} tasks${ui.hvSession ? ' in session ' + esc(ui.hvSession) : ''}` : `${ui.roomTab === 'off' ? 'No agent is off' : 'No active agents'}${ui.hvSession ? ' in session ' + esc(ui.hvSession) : ''}`}</div>`}
       <div class="rhint">${tasksMode ? 'click a task to see it in the middle · double-click to open its agent in hivey · drag' : 'drag a card to pin it on a wall · drag'} elsewhere to look around · wheel to move closer · double-click the floor to reset · ⌘← ⌘→ next card · ⌘R refreshes</div>
     </div>`;
   if (pick && roomShown !== pick.id) sayIt(pick);
@@ -784,9 +815,9 @@ function renderRoom() {
   room.querySelector('[data-unpin]')?.addEventListener('click', () => { ui.spots = {}; saveSpots(); renderRoom(); });
   room.querySelectorAll('[data-group]').forEach(el => el.addEventListener('pointerdown', e => cardDrag(e, el)));
   room.querySelector('[data-voicetoggle]').onclick = () => { ui.voice = !ui.voice; if (!ui.voice) voice?.pause(); save(); renderRoom(); };
+  wireSess(room.querySelector('.rtabs'), renderRoom);
   room.querySelectorAll('[data-rtab]').forEach(b => b.onclick = () => { ui.roomTab = b.dataset.rtab; roomPick = null; save(); renderRoom(); });
-  room.querySelectorAll('[data-days]').forEach(b => b.onclick = () => { taskDays = +b.dataset.days; lsSet('hv-fleet-task-days', String(taskDays)); renderRoom(); });
-  room.querySelector('[data-auto]')?.addEventListener('click', () => { taskAuto = !taskAuto; lsSet('hv-fleet-task-auto', taskAuto ? '1' : '0'); renderRoom(); });
+  room.querySelectorAll('[data-ttab]').forEach(b => b.onclick = () => { ui.taskTab = b.dataset.ttab; roomPick = null; save(); renderRoom(); });
   room.querySelectorAll('[data-new]').forEach(b => {
     b.addEventListener('pointerdown', e => e.stopPropagation());  // not a card drag
     b.addEventListener('dblclick', e => e.stopPropagation());
@@ -1560,6 +1591,7 @@ function renderAll() {
   document.querySelectorAll('#views button').forEach(b => b.classList.toggle('on', b.dataset.v === ui.view));
   $('#fleet').style.display = ui.view === 'fleet' ? '' : 'none';
   $('#room').style.display = roomish() ? 'block' : 'none';
+  renderSessBar();
   $('#board').style.display = ui.view === 'board' ? 'block' : 'none';
   $('#list').style.display = ui.view === 'list' ? 'block' : 'none';
   showJobs();
@@ -1570,6 +1602,68 @@ function renderAll() {
   if (ui.view === 'board') renderBoard();
   if (ui.view === 'list') renderList();
   if (selected) { const a = agents.find(x => x.id === selected); if (a && $('#drawer').classList.contains('open')) openDrawer(a); }
+}
+// ---------------------------------------------------------------- the session picker (Agents, Tasks, Board, List)
+// One dropdown: every hivey session with how many of its agents are active; picking one shows only its agents.
+// "＋ New session…" asks for a name and starts it (a terminal opens on it).
+let newSessOpen = false;
+// pinned sessions (★ in the picker) show as their own buttons beside it; kept on the fleet server for every window
+const savePins = () => { save(); renderAll(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pinned_sessions: ui.pinnedSessions || [] }) }).catch(() => {}); };
+const sessList = () => data.sessions?.length ? data.sessions : [{ name: 'default', running: true, default: true }];
+function sessPicker() {
+  const list = sessList();
+  if (ui.hvSession && !list.some(s => s.name === ui.hvSession)) ui.hvSession = '';
+  const pins = (ui.pinnedSessions || []).filter(p => list.some(s => s.name === p));
+  if (newSessOpen) return `<span class="newsess"><input maxlength="40" placeholder="New session name" spellcheck="false"><button data-mk>Create</button><button data-cancel>×</button></span>`;
+  const n = name => agents.filter(a => (name === null || sessOf(a) === name) && roomOf(a) === 'active').length;
+  const pinBtns = pins.map(p => { const s = list.find(x => x.name === p);
+    return `<button data-sesspin="${esc(p)}" class="sesspin${ui.hvSession === p ? ' on' : ''}${s.running ? '' : ' stopped'}" title="Show only session ${esc(p)}'s agents">${esc(p)} <b>${s.running ? n(p) : '–'}</b></button>`; }).join('');
+  const cur = ui.hvSession, pinned = pins.includes(cur);
+  return `${pinBtns}<select data-sesspick class="vt rtheme" title="Which hivey session's agents to show">
+    <option value="">All sessions · ${n(null)}</option>
+    ${list.map(s => `<option value="${esc(s.name)}"${ui.hvSession === s.name ? ' selected' : ''}>${esc(s.name)} · ${s.running ? n(s.name) : 'stopped'}</option>`).join('')}
+    ${cur ? `<option value="+pin">${pinned ? `☆ Unpin ${esc(cur)}` : `★ Pin ${esc(cur)} on top`}</option>` : ''}
+    <option value="+new">＋ New session…</option></select>`;
+}
+function wireSess(box, redraw) {
+  const sel = box.querySelector('[data-sesspick]');
+  if (sel) sel.onchange = () => {
+    if (sel.value === '+pin') {
+      const p = ui.pinnedSessions || [], c = ui.hvSession;
+      ui.pinnedSessions = p.includes(c) ? p.filter(x => x !== c) : [...p, c];
+      return savePins();
+    }
+    if (sel.value === '+new') { newSessOpen = true; redraw(); box.querySelector('.newsess input')?.focus(); return; }
+    ui.hvSession = sel.value; roomPick = null; save(); renderAll();
+  };
+  box.querySelectorAll('[data-sesspin]').forEach(b => b.onclick = () => {
+    ui.hvSession = ui.hvSession === b.dataset.sesspin ? '' : b.dataset.sesspin; roomPick = null; save(); renderAll(); });
+  const inp = box.querySelector('.newsess input');
+  if (!inp) return;
+  const cancel = () => { newSessOpen = false; redraw(); };
+  const make = async () => {
+    const name = inp.value.trim().toLowerCase().replace(/\s+/g, '-');
+    if (!/^[\w.-]{1,40}$/.test(name)) return toast('Use letters, numbers, - or _ for the name');
+    if (sessList().some(s => s.name === name)) return toast(`Session ${name} already exists`);
+    toast(`Starting session ${name}…`);
+    try {
+      const r = await fetch('/hv-fleet-action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'new-hv-session', session: name }) });
+      const j = await r.json();
+      toast(j.message || (j.ok ? `Session ${name} started` : `Could not start session ${name}`));
+      if (j.ok) { ui.hvSession = name; save(); cancel(); setTimeout(() => fetch('/hv-fleet-refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"quick":true}' }).then(() => setTimeout(poll, 2500)), 3000); }
+    } catch { toast('The fleet server did not answer'); }
+  };
+  inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') make(); if (e.key === 'Escape') cancel(); };
+  box.querySelector('[data-mk]').onclick = make;
+  box.querySelector('[data-cancel]').onclick = cancel;
+}
+// Board and List have no tab row of their own: the picker sits alone above them (Agents and Tasks put it in theirs)
+function renderSessBar() {
+  const bar = $('#sessbar'), on = ui.view === 'board' || ui.view === 'list';
+  bar.style.display = on ? '' : 'none';
+  if (!on || bar.contains(document.activeElement)) return;
+  bar.innerHTML = sessPicker();
+  wireSess(bar, renderSessBar);
 }
 // the agent jobs pages (Map, Stats, Logs, Sessions) in a frame, loaded the first time the tab opens;
 // the server redirects /hv-jobs to the latest report or builds the first one
@@ -2085,6 +2179,10 @@ post('/hv-fleet-refresh', { load: true }).then(j => {
   if (setCustomBackgrounds(j.custom_backgrounds) && data) { showPageBg(); if (roomish()) renderRoom(); }
   if (j.page_themes && JSON.stringify(j.page_themes) !== JSON.stringify(ui.pageThemes || {})) { ui.pageThemes = j.page_themes; save(); showPageBg(); }
   if (j.tasks_theme && j.tasks_theme !== ui.tasksTheme) { ui.tasksTheme = j.tasks_theme; save(); if (data && roomish()) renderRoom(); }
+  if (Array.isArray(j.pinned_sessions) && JSON.stringify(j.pinned_sessions) !== JSON.stringify(ui.pinnedSessions || [])) {
+    if (j.pinned_sessions.length || !(ui.pinnedSessions || []).length) { ui.pinnedSessions = j.pinned_sessions; save(); if (data) renderAll(); }
+    else savePins();  // first time: hand this browser's pins to the server
+  }
   if (j.spots && JSON.stringify(j.spots) !== JSON.stringify(ui.spots || {})) {  // cards pinned in another browser
     if (Object.keys(j.spots).length || !Object.keys(ui.spots || {}).length) { ui.spots = j.spots; save(); if (data && roomish()) renderRoom(); }
     else saveSpots();  // first time: hand this browser's pins to the server

@@ -404,6 +404,18 @@ td.j{max-width:420px}
 .stage .auto button.arm{border-color:#fb7185;color:#fb7185}
 .stage .auto textarea{width:100%;box-sizing:border-box;resize:vertical;border-radius:8px;border:1px solid var(--line);background:rgba(5,8,16,.7);color:var(--text);font:inherit;font-size:12px;padding:6px 8px}
 .stage .auto .arow{display:flex;gap:6px;margin-top:6px}.stage .auto .anote{margin-top:6px;font-size:11px;color:var(--muted)}
+#sessbar{display:flex;justify-content:center;padding:8px 16px 0}
+#sessbar select.rtheme{background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:999px;padding:5px 12px;font:inherit;font-size:13px;cursor:pointer}
+.sesspin{background:var(--panel);border:1px solid var(--line);color:var(--muted);border-radius:999px;padding:5px 12px;font:inherit;font-size:13px;cursor:pointer;margin-right:2px}
+.sesspin b{color:var(--text);margin-left:3px}
+.sesspin.on,.rtabs .sesspin.on{color:var(--text);border-color:#38bdf8;box-shadow:0 0 14px rgba(56,189,248,.35),inset 0 0 10px rgba(56,189,248,.15)}
+.sesspin.stopped{opacity:.6}
+#sessbar{gap:4px;align-items:center}
+.newsess{display:inline-flex;gap:4px;align-items:center}
+.newsess input{background:var(--panel);border:1px solid #38bdf8;color:var(--text);border-radius:999px;padding:4px 12px;font:inherit;font-size:13px;width:170px;outline:none}
+.newsess button{background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:999px;padding:4px 10px;font:inherit;font-size:13px;cursor:pointer}
+.tile .schedbadge{position:absolute;top:5px;left:6px;font-size:13px;filter:drop-shadow(0 0 6px rgba(250,204,21,.8))}
+#board .offsec{opacity:.7}
 .tile .autobadge{position:absolute;top:5px;left:6px;font-size:13px;filter:drop-shadow(0 0 6px rgba(167,139,250,.9));animation:autopulse 2.4s ease-in-out infinite}
 @keyframes autopulse{50%{transform:scale(1.18)}}
 /* ＋ on a card: a fresh session of that agent */
@@ -591,6 +603,7 @@ body.details-only #drawer .x,body.details-only #drawer [data-act="info"]{display
   <div class="note">Saved for every browser. 🔇 in the header mutes the music; ⟳ updates now.</div>
 </div>
 <main>
+  <div id="sessbar"></div>
   <section id="fleet">
     <div id="labels"></div>
     <div id="hud"><button id="fit" title="Show everyone (f)">⤢ fit</button><button id="style" title="Comic or realistic look (t)">🎨 comic</button><span>drag to move · scroll to zoom · click an agent to open it in hivey · right-click for details</span></div>

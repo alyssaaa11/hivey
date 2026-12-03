@@ -34,6 +34,8 @@ trigger them:
                             {"action": "job-board"} starts hivey-job-creator's job board server,
                             {"id": "outside/<pid>", "action": "adopt"} moves a Claude Code session from a plain
                             terminal tab into the current hivey session (message: {"pane", "text"}),
+                            {"action": "new-hv-session", "session": "<name>"} starts a new named session in a
+                            new terminal (the fleet page's ＋ New session),
                             {"action": "stop-session", "session": "<name>"} stops a non-default session (all
                             its agents) and closes its terminal windows, or
                             {"id": "wN:p1" | "<session>/wN:p1", "action": "focus" | "compact" | "clear"} for a desk on the
@@ -135,6 +137,15 @@ def has_default_token() -> bool:
     """Is there a default dashboard token (saved, or built in for this user)?"""
     import dashboards
     return bool(dashboards.default_token())
+
+
+def clean_pinned(names: object) -> list:
+    """The pinned session names: valid session names, no repeats, at most 12."""
+    out = []
+    for n in names if isinstance(names, list) else []:
+        if isinstance(n, str) and SESSION_NAME.match(n) and n not in out:
+            out.append(n)
+    return out[:12]
 
 
 def clean_spots(spots: object) -> dict:
@@ -763,6 +774,26 @@ def stop_session(session: str) -> tuple[bool, str]:
     return True, f"session {session} stopped" + (f", {closed} terminal closed" if closed else "")
 
 
+def new_hv_session(session: str) -> tuple[bool, str]:
+    """＋ New session on the fleet page: start a new named hivey session in a new terminal (`hivey --session <name>`
+    creates it); the page then shows it in its session bar."""
+    exe = hivey_bin()
+    if not exe:
+        return False, "hivey not found"
+    if not SESSION_NAME.match(session or "") or session == "default":
+        return False, "use letters, numbers, - or _ for the name"
+    listed = subprocess.run([exe, "session", "list", "--json"], capture_output=True, text=True, timeout=20)
+    try:
+        names = {s.get("name") for s in json.loads(listed.stdout or "{}").get("sessions") or []}
+    except (ValueError, AttributeError):
+        names = set()
+    if session in names:
+        return False, f"session {session} already exists"
+    cmd = f"{shlex.quote(exe)} --session {shlex.quote(session)}; exit"  # not exec: see open_session_terminal
+    return (True, f"started session {session} in a new terminal") \
+        if open_in_terminal(cmd, profile_args(session), f"session-{session}") else (False, "could not open a terminal")
+
+
 def session_action(session: str) -> tuple[bool, str]:
     """Click on a ship: show that hivey session in a terminal (a new one if none shows it; starts it if stopped)."""
     if not SESSION_NAME.match(session or ""):
@@ -907,6 +938,8 @@ def fleet_action(desk_id: str, action: str, session: str = "", path: str = "", t
             else (False, f"could not open a terminal on session {session}")
     if action == "stop-session":
         return stop_session(session)
+    if action == "new-hv-session":  # the fleet page's ＋ New session: a terminal on a new named session
+        return new_hv_session(session)
     if action == "job-board":
         return job_board()
     exe = hivey_bin()
@@ -1254,6 +1287,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     cur["ships"] = clean_ships(req["ships"])
                 if "spots" in req:  # where you pinned each card on the room's walls
                     cur["spots"] = clean_spots(req["spots"])
+                if "pinned_sessions" in req:  # the hivey sessions pinned as buttons beside the session picker
+                    cur["pinned_sessions"] = clean_pinned(req["pinned_sessions"])
                 if "room_theme" in req:  # the fleet room's backdrop
                     if not valid_theme(str(req["room_theme"])):
                         return self.answer(400, b'{"ok":false,"error":"room_theme: unknown theme"}')
@@ -1322,7 +1357,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     threading.Thread(target=profile_terminals, daemon=True).start()
                 return self.answer(200, json.dumps({"ok": True, "every": fleet_every(), "space": cur.get("space"), "track": cur.get("track"),
                                                     "ships": cur.get("ships", {}),
-                                                    "spots": clean_spots(cur.get("spots")),
+                                                    "spots": clean_spots(cur.get("spots")), "pinned_sessions": clean_pinned(cur.get("pinned_sessions")),
                                                     "room_theme": cur.get("room_theme"),
                                                     "tasks_theme": cur.get("tasks_theme"),
                                                     "page_themes": cur.get("page_themes") or {},
@@ -1343,7 +1378,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.answer(200, json.dumps({"ok": True, "started": True, "every": every,
                                                 "space": fleet_settings().get("space"), "track": fleet_settings().get("track"),
                                                 "ships": clean_ships(fleet_settings().get("ships")),
-                                                "spots": clean_spots(fleet_settings().get("spots")),
+                                                "spots": clean_spots(fleet_settings().get("spots")), "pinned_sessions": clean_pinned(fleet_settings().get("pinned_sessions")),
                                                 "room_theme": fleet_settings().get("room_theme"),
                                                 "tasks_theme": fleet_settings().get("tasks_theme"),
                                                 "page_themes": fleet_settings().get("page_themes") or {},
