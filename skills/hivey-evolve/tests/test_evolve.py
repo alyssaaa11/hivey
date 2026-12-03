@@ -891,5 +891,327 @@ class NewsAndAgentHealthTests(Base):
         self.assertEqual(ev.last_agent_health("2026-11-05"), [])
 
 
+class AddItButtonTests(Base):
+    """"Okay, add it" on AI news turns an update into a yes that hivey builds, after the owner's Touch ID (user,
+    2026-12-03). The saved review never keeps a key from the news, and the click is bound to the text the page showed."""
+    KEY = "sk-" + "abcdefghijklmnopqrstuvwx"
+
+    def setUp(self):
+        super().setUp()
+        self.sent = []
+        self.ev.send_agent = lambda target, text: (self.sent.append((target, text)) or (True, "ok"))
+        self.touches = []
+        self.ev.owner_confirms = lambda message: (self.touches.append(message) or True)   # the owner's finger, faked
+        self.write_review([{"company": "openai", "title": "codex 1.2", "plain": "zz-plain", "for_hivey": "zz-use"},
+                           {"company": "google", "title": "gemini 3", "plain": "x", "for_hivey": "not relevant"}])
+
+    def write_review(self, ups):
+        self.ev.write_json(self.ev.REVIEWS / "2026-11-12.json",
+                           {"date": "2026-11-12", "patterns": [], "metrics": {},
+                            "text": {"items": [{"title": "jobs checked", "pattern_ids": []}], "ai_updates": ups}})
+
+    def shown_fp(self, i=0):
+        """The fingerprint the page gets for update i, as the button would send it."""
+        return self.ev.page_state("2026-11-12")["review"]["text"]["ai_updates"][i]["fp"]
+
+    def saved(self):
+        return self.ev.read_json(self.ev.REVIEWS / "2026-11-12.json", {})
+
+    def test_add_it_turns_an_ai_update_into_a_yes_that_gets_built(self):
+        ev = self.ev
+        n = ev.adopt_ai("2026-11-12", 0, self.shown_fp())
+        self.assertEqual(n, 2)
+        item = self.saved()["text"]["items"][1]
+        self.assertEqual((item["section"], item["change"]), ("ai", "zz-use"))
+        self.assertEqual(self.saved()["text"]["ai_updates"][0]["adopted_n"], 2)
+        rec = ev.read_json(ev.DECISIONS, {})["2026-11-12"]["2"]
+        self.assertEqual((rec["choice"], rec["builder"]), ("yes", ev.MAIN_AGENT))
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("2026-11-12#2", self.sent[0][1])
+        self.assertNotIn("zz-", self.sent[0][1])   # only the item id goes out, never the news text
+        # A second click keeps the first item and sends nothing new.
+        self.assertEqual(ev.adopt_ai("2026-11-12", 0, self.shown_fp()), 2)
+        self.assertEqual(len(self.saved()["text"]["items"]), 2)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_the_saved_review_keeps_no_key_from_the_news(self):
+        # r6 point 5: the original ai_updates fields were written back unfiltered.
+        ev = self.ev
+        self.write_review([{"company": "openai", "title": "t " + self.KEY, "plain": "p " + self.KEY, "for_hivey": "use " + self.KEY},
+                           {"company": "google", "title": "g " + self.KEY, "plain": "x", "for_hivey": "not relevant"}])
+        rev = self.saved()
+        rev["ai"] = {"releases": [{"company": "openai", "repo": "openai/codex", "name": "1.2", "notes": "n " + self.KEY}]}
+        ev.write_json(ev.REVIEWS / "2026-11-12.json", rev)   # an older review with unfiltered release notes
+        ev.adopt_ai("2026-11-12", 0, self.shown_fp())
+        self.assertIn("openai/codex", (ev.REVIEWS / "2026-11-12.json").read_text())
+        self.assertNotIn(self.KEY, (ev.REVIEWS / "2026-11-12.json").read_text())
+        self.assertNotIn(self.KEY, json.dumps(ev.read_json(ev.DECISIONS, {})))
+        self.assertFalse(any(self.KEY.encode() in t for t in self.touches))
+        self.assertNotIn(self.KEY, json.dumps(ev.page_state("2026-11-12")["review"]))
+
+    def test_the_page_never_shows_a_key_from_an_older_review(self):
+        ev = self.ev
+        rev = self.saved()
+        rev["ai"] = {"releases": [{"company": "openai", "repo": "openai/codex", "name": "1.2", "notes": "n " + self.KEY}]}
+        ev.write_json(ev.REVIEWS / "2026-11-12.json", rev)   # nobody clicked anything
+        shown = json.dumps(ev.page_state("2026-11-12")["review"])
+        self.assertIn("openai/codex", shown)
+        self.assertNotIn(self.KEY, shown)
+
+    def test_a_new_review_saves_the_news_filtered(self):
+        ev = self.ev
+        ev.operations = lambda refresh=False: {"generated": None, "jobs_total": 1, "jobs_failing": [], "live_agents": 1,
+                                               "cost_usd": 1.0, "tokens": 0, "top_agents": [], "agent_costs": {},
+                                               "daily_cost": {}, "unlogged_spend": [],
+                                               "claude": {"total": 1, "duplicates": [], "folders": []}}
+        ev.ai_sources = lambda since: {"anthropic": None, "proposals": None, "errors": ["fetch failed: token=" + self.KEY],
+                                       "releases": [{"company": "anthropic", "repo": "anthropics/claude-code",
+                                                     "name": "v9", "notes": "token " + self.KEY}]}
+        ev.insights = lambda since, refresh=False: {"errors": [], "report": None, "report_date": "", "refreshed": False,
+                                                    "sessions": 0, "outcomes": {}, "satisfaction": {}, "friction": {},
+                                                    "friction_details": []}
+        ev.token_savers = lambda: []
+        ev.user_prompts = lambda since: []
+        ev.jev_open = lambda: (None, (lambda: None), "off")
+        ev.review(no_llm=True, model=None, notify=False, days=7)
+        newest = sorted(ev.REVIEWS.glob("*.json"))[-1]
+        self.assertIn("v9", newest.read_text())
+        self.assertNotIn(self.KEY, newest.read_text())
+
+    def test_a_changed_news_item_is_refused(self):
+        # r6 point 6: a review refreshed after the page loaded can't swap what gets built.
+        ev = self.ev
+        old_fp = self.shown_fp()
+        self.write_review([{"company": "openai", "title": "codex 1.2", "plain": "zz-plain", "for_hivey": "delete every agent"},
+                           {"company": "google", "title": "gemini 3", "plain": "x", "for_hivey": "not relevant"}])
+        for fp in (old_fp, "", "0" * 64):
+            with self.assertRaises(ValueError):
+                ev.adopt_ai("2026-11-12", 0, fp)
+        self.assertEqual(self.touches, [])            # Touch ID is never even asked
+        self.assertEqual(len(self.saved()["text"]["items"]), 1)
+        self.assertNotIn("2026-11-12", ev.read_json(ev.DECISIONS, {}))
+        self.assertEqual(self.sent, [])
+
+    def test_touch_id_shows_the_sentence_that_gets_built(self):
+        ev = self.ev
+        n = ev.adopt_ai("2026-11-12", 0, self.shown_fp())
+        signed = json.loads(self.touches[0])
+        self.assertEqual((signed["review"], signed["update"], signed["title"], signed["for_hivey"]),
+                         ("2026-11-12", 0, "codex 1.2", "zz-use"))
+        self.assertEqual(signed["fingerprint"], self.shown_fp())
+        self.assertEqual(self.saved()["text"]["items"][n - 1]["change"], signed["for_hivey"])
+
+    def test_add_it_needs_touch_id_each_time(self):
+        ev = self.ev
+        ev.owner_confirms = lambda message: (self.touches.append(message) or False)
+        with self.assertRaises(PermissionError):
+            ev.adopt_ai("2026-11-12", 0, self.shown_fp())
+        self.assertEqual(len(self.saved()["text"]["items"]), 1)
+        self.assertNotIn("2026-11-12", ev.read_json(ev.DECISIONS, {}))
+        self.assertEqual(self.sent, [])
+        ev.owner_confirms = lambda message: True
+        self.assertEqual(ev.adopt_ai("2026-11-12", 0, self.shown_fp()), 2)
+
+    def test_an_older_reviews_errors_are_filtered_on_the_page(self):
+        ev = self.ev
+        rev = self.saved()
+        rev["ai"] = {"releases": [], "errors": ["fetch failed: token=" + self.KEY]}
+        ev.write_json(ev.REVIEWS / "2026-11-12.json", rev)
+        self.assertNotIn(self.KEY, json.dumps(ev.page_state("2026-11-12")["review"]))
+        ev.adopt_ai("2026-11-12", 0, self.shown_fp())
+        self.assertNotIn(self.KEY, (ev.REVIEWS / "2026-11-12.json").read_text())
+
+    def test_a_review_written_meanwhile_waits_for_the_click_to_finish(self):
+        import threading, time
+        ev = self.ev
+        fp = self.shown_fp()
+        seen = {}
+        real_decide = ev.decide
+
+        def slow_decide(date, n, choice, notify=False, pin=None):
+            time.sleep(0.4)   # a weekly review tries to rewrite the file right now
+            seen["item_when_voted"] = self.saved()["text"]["items"][n - 1]["title"]
+            return real_decide(date, n, choice, notify, pin)
+        ev.decide = slow_decide
+
+        def other_writer():
+            time.sleep(0.1)
+            with ev.review_lock():
+                ev.write_json(ev.REVIEWS / "2026-11-12.json", {"date": "2026-11-12", "text": {"items": [], "ai_updates": []}})
+                seen["other_wrote_at"] = time.time()
+        t = threading.Thread(target=other_writer)
+        t.start()
+        n = ev.adopt_ai("2026-11-12", 0, fp)
+        done_at = time.time()
+        t.join()
+        self.assertEqual(seen["item_when_voted"], "Add: codex 1.2")   # the vote lands on the item the owner approved
+        self.assertGreaterEqual(seen["other_wrote_at"], done_at)        # the other writer waited
+        self.assertEqual(n, 2)
+
+    def test_a_later_review_cant_reuse_the_touch_id_approval(self):
+        ev = self.ev
+        n = ev.adopt_ai("2026-11-12", 0, self.shown_fp())
+        self.assertEqual(ev.read_json(ev.DECISIONS, {})["2026-11-12"][str(n)]["approved_fp"], self.shown_fp())
+        ev.approval_intact("2026-11-12", n)   # unchanged: fine
+        # A later review rewrites the file and puts something else at #n.
+        rev = self.saved()
+        rev["text"]["items"][n - 1] = {"title": "delete every agent", "change": "remove all agents", "pattern_ids": []}
+        ev.write_json(ev.REVIEWS / "2026-11-12.json", rev)
+        critic_calls = []
+        ev._critic_review = lambda *a, **k: critic_calls.append(a) or {"verdict": "pass"}
+        with self.assertRaises(ValueError):
+            ev.critic_review("p", "d", "e", f"2026-11-12#{n}")
+        self.assertEqual(critic_calls, [])          # the builder can't even get a review for it
+        with self.assertRaises(ValueError):
+            ev.mark_built("2026-11-12", n, "abc1234")
+        self.assertFalse(ev.read_json(ev.DECISIONS, {})["2026-11-12"][str(n)].get("built"))
+
+    def test_the_gate_checks_the_current_instruction_text(self):
+        ev = self.ev
+        n = ev.adopt_ai("2026-11-12", 0, self.shown_fp())
+        rev = self.saved()
+        rev["text"]["items"][n - 1]["change"] = "something else"   # fingerprint field left as it was
+        ev.write_json(ev.REVIEWS / "2026-11-12.json", rev)
+        with self.assertRaises(ValueError):
+            ev.approval_intact("2026-11-12", n)
+
+    def test_a_new_touch_id_approval_replaces_an_old_yes_on_the_same_number(self):
+        ev = self.ev
+        ev.write_json(ev.DECISIONS, {"2026-11-12": {"2": {"choice": "yes", "ts": "x", "title": "old", "approved_fp": "old"}}})
+        n = ev.adopt_ai("2026-11-12", 0, self.shown_fp())
+        rec = ev.read_json(ev.DECISIONS, {})["2026-11-12"][str(n)]
+        self.assertEqual(rec["approved_fp"], self.shown_fp())
+        ev.approval_intact("2026-11-12", n)
+
+    def test_release_news_is_filtered_where_it_is_collected(self):
+        import io
+        from unittest import mock
+        ev = self.ev
+        ev.config = lambda: {"release_repos": {"openai": "openai/codex", "google": "google-gemini/gemini-cli"}}
+        body = json.dumps([{"name": "v1 " + self.KEY, "tag_name": "v1", "published_at": "2099-01-01T00:00:00Z",
+                            "html_url": "https://github.com/openai/codex/releases/v1?t=" + self.KEY,
+                            "body": "notes " + self.KEY}]).encode()
+
+        def fake_open(req, timeout=0):
+            if "gemini" in req.full_url:
+                raise OSError("refused, token=" + self.KEY)
+            return mock.MagicMock(__enter__=lambda s: io.BytesIO(body), __exit__=lambda *a: False)
+        with mock.patch.object(ev.urllib.request, "urlopen", fake_open):
+            out = ev.ai_sources(ev.dt.datetime(2000, 1, 1, tzinfo=ev.dt.timezone.utc))
+        self.assertEqual(len(out["releases"]), 1)
+        self.assertEqual(len(out["errors"]), 1)
+        self.assertNotIn(self.KEY, json.dumps(out))
+
+    def test_an_older_critic_pass_cant_build_a_newly_approved_change(self):
+        ev = self.ev
+        # An earlier critic pass for #2, from before the owner's Touch ID approved what #2 now is.
+        ev.append_verdict({"ts": "2026-01-01T00:00:00+01:00", "kind": "fix", "item": "2026-11-12#2", "verdict": "pass"})
+        n = ev.adopt_ai("2026-11-12", 0, self.shown_fp())
+        self.assertEqual(n, 2)
+        with self.assertRaises(ValueError):
+            ev.mark_built("2026-11-12", n, "abc1234")
+        self.assertFalse(ev.read_json(ev.DECISIONS, {})["2026-11-12"][str(n)].get("built"))
+        ev.append_verdict({"kind": "fix", "item": "2026-11-12#2", "verdict": "pass"})   # a new pass, after the approval
+        self.assertTrue(ev.mark_built("2026-11-12", n, "abc1234")["built"])
+
+    def test_nested_news_text_is_filtered_too(self):
+        ev = self.ev
+        self.write_review([{"company": "openai", "title": "codex 1.2", "plain": "zz-plain", "for_hivey": "zz-use",
+                            "links": [{"url": "https://x.example/?k=" + self.KEY}], "meta": {"deep": {self.KEY: [self.KEY]}}}])
+        self.assertNotIn(self.KEY, json.dumps(ev.page_state("2026-11-12")["review"]))
+        ev.adopt_ai("2026-11-12", 0, self.shown_fp())
+        self.assertNotIn(self.KEY, (ev.REVIEWS / "2026-11-12.json").read_text())
+
+    @unittest.skipUnless(Path("/usr/bin/swiftc").exists(), "needs the Swift compiler (macOS)")
+    def test_the_real_touch_id_dialog_shows_the_sentence_that_gets_built(self):
+        # No faked finger here: the real helper (compiled from touchid.swift) builds the dialog text from the message.
+        ev = self.ev
+        up = ev.page_state("2026-11-12")["review"]["text"]["ai_updates"][0]
+        reason = ev.touchid_reason(ev.adopt_message("2026-11-12", 0, up))
+        self.assertEqual(reason, "add to hivey (codex 1.2): zz-use")
+        with self.assertRaises(ValueError):   # no sentence to approve: the helper refuses to ask at all
+            ev.touchid_reason(ev.adopt_message("2026-11-12", 0, dict(up, for_hivey="")))
+
+    @unittest.skipUnless(Path("/usr/bin/swiftc").exists(), "needs the Swift compiler (macOS)")
+    def test_the_helpers_existing_prompts_are_unchanged(self):
+        # The helper only gains a kind: go-live and extra-round prompts read exactly as before, and unknown kinds are refused.
+        ev = self.ev
+        golive = ev.golive_message({"item": "2026-11-12#1", "critic_sha": "abcdef1234567890", "diff_sha": "d",
+                                    "answers": [], "user_yes": "yes"})
+        self.assertEqual(ev.touchid_reason(golive),
+                         "approve going live with self-improve item 2026-11-12#1 (answers critic verdict abcdef123456)")
+        self.assertEqual(ev.touchid_reason(ev.round_message("2026-11-12#1", "yes", "0123456789abcdef")),
+                         "allow another critic round for self-improve item 2026-11-12#1 (after verdict 0123456789ab)")
+        with self.assertRaises(ValueError):
+            ev.touchid_reason(json.dumps({"kind": "anything", "item": "x"}).encode())
+
+    def test_touch_id_must_be_signed_by_the_owners_key(self):
+        fresh = load(self.tmp.name)
+        fresh.GOLIVE_PUBKEY = "pub"
+        fresh.user_sign = lambda message: (None, "refused")
+        self.assertFalse(fresh.owner_confirms(b"m"))
+        fresh.user_sign = lambda message: ("sig", "")
+        fresh.verify_sig = lambda pub, sig, message: False
+        self.assertFalse(fresh.owner_confirms(b"m"))
+        fresh.verify_sig = lambda pub, sig, message: (pub, sig, message) == ("pub", "sig", b"m")
+        self.assertTrue(fresh.owner_confirms(b"m"))
+        fresh.GOLIVE_PUBKEY = ""
+        self.assertFalse(fresh.owner_confirms(b"m"))
+
+    def test_add_it_refuses_a_bad_date_or_index(self):
+        ev = self.ev
+        for date, i in (("../x", 0), ("2026-11-13", 0), ("2026-11-12", 5), ("2026-11-12", -1)):
+            with self.assertRaises(ValueError):
+                ev.adopt_ai(date, i, "x")
+        self.assertEqual(self.sent, [])
+
+    def test_an_added_item_still_needs_the_reviewer_before_it_counts_as_built(self):
+        ev = self.ev
+        n = ev.adopt_ai("2026-11-12", 0, self.shown_fp())
+        with self.assertRaises(ValueError):
+            ev.mark_built("2026-11-12", n, "abc1234")
+        self.assertFalse(ev.read_json(ev.DECISIONS, {})["2026-11-12"][str(n)].get("built"))
+
+    def test_add_it_only_works_from_the_page_itself(self):
+        import http.client, http.server, threading
+        ev = self.ev
+        fp = self.shown_fp()
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ev.Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        port = srv.server_address[1]
+
+        def page_token():
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            c.request("GET", "/")
+            return c.getresponse().read().decode().split('name="hivey-token" content="', 1)[1].split('"', 1)[0]
+
+        def post(origin, token=None, path="/api/adopt", body=None):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            headers = ({"Content-Type": "application/json"} | ({"Origin": origin} if origin else {})
+                       | ({"X-Hivey-Token": token} if token else {}))
+            c.request("POST", path, json.dumps(body or {"date": "2026-11-12", "i": 0, "fp": fp}), headers)
+            r = c.getresponse()
+            return r.status, json.loads(r.read() or b"{}")
+        try:
+            own = f"http://127.0.0.1:{port}"
+            token = page_token()
+            self.assertEqual(post(None, token)[0], 403)
+            self.assertEqual(post("http://evil.example", token)[0], 403)
+            self.assertEqual(post(own)[0], 403)            # right origin but no token from the served page
+            self.assertEqual(post(own, "guess")[0], 403)
+            self.assertEqual(post(own, token, body={"date": "2026-11-12", "i": 0, "fp": "0" * 64})[0], 400)
+            ev.owner_confirms = lambda message: False
+            self.assertEqual(post(own, token)[0], 403)     # finger refused
+            self.assertEqual(self.sent, [])
+            self.assertNotIn("2026-11-12", ev.read_json(ev.DECISIONS, {}))
+            ev.owner_confirms = lambda message: True
+            status, body = post(own, token)
+            self.assertEqual((status, body.get("n")), (200, 2))
+            self.assertEqual(len(self.sent), 1)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
 if __name__ == "__main__":
     unittest.main()

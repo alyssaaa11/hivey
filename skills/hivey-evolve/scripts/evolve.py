@@ -47,6 +47,7 @@ import json
 import os
 import plistlib
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -701,10 +702,12 @@ def ai_sources(since: dt.datetime) -> dict:
                 if pub and dt.datetime.fromisoformat(pub.replace("Z", "+00:00")) >= since and not x.get("prerelease"):
                     out["releases"].append({"company": company, "repo": repo, "name": x.get("name") or x.get("tag_name"),
                                             "date": pub[:10], "url": x.get("html_url"),
-                                            "notes": cut(re.sub(r"\s+", " ", x.get("body") or ""), 700)})
+                                            "notes": cut(redact(re.sub(r"\s+", " ", x.get("body") or "")), 700)})
         except Exception as e:  # noqa: BLE001
             out["errors"].append(f"{repo}: {e}")
-    out["releases"] = out["releases"][:16]
+    # filtered where they are collected (names, links, notes, error text), so no later step ever holds a raw key
+    out["releases"] = clean_ai_updates(out["releases"][:16])
+    out["errors"] = redact_deep(out["errors"])
     return out
 
 
@@ -997,7 +1000,7 @@ result is checked, and a failure messages the owner the same day").
   now and last week, failing jobs, cost). Name each in "health" with its two numbers. An item can be about one agent: use its numbers as evidence.
 - releases are other companies' new versions (Anthropic's Claude Code, OpenAI's Codex, Google's Gemini CLI). Put
   each in "ai_updates"; in "for_hivey" say in one sentence what we would add or change in hivey or the agents, or
-  'not relevant'.
+  'not relevant'. The owner can click "Okay, add it" on one, and it is built like a yes vote.
 - rejected_items are things the owner said no to. Don't bring one back unless there is NEW evidence, and then
   say what is new. missed_problems_known_blind_spots are problems the owner says earlier reviews missed:
   look for them in the data and say whether you see them.
@@ -1925,6 +1928,8 @@ def review(no_llm: bool, model: str | None, notify: bool, days: int) -> int:
         activity("summary", "ok" if text else "fail", f"weekly summary by Claude: {llm_note}")
     if not text:
         text = fallback_text(patterns, ops, savers, ai, manual)
+    text = redact_deep(text)   # the whole model-written review through the password filter, not only the news
+    text["ai_updates"] = clean_ai_updates(text.get("ai_updates"))
     items = text.get("items") or []
     repeats = find_repeats(items, patterns, rejected)
     ask, close, jev_note = (None, (lambda: None), "nothing to score") if not (items or patterns) else jev_open()
@@ -1945,14 +1950,15 @@ def review(no_llm: bool, model: str | None, notify: bool, days: int) -> int:
                       "agents": len({f.get('agent') for f in facts}), "prompts": len(prompts)},
            "filter_note": filter_note, "llm": llm_note, "patterns": patterns, "operations": ops, "token_savers": savers,
            "ai": {"anthropic_file": (ai["anthropic"] or {}).get("file"), "proposals_file": (ai["proposals"] or {}).get("file"),
-                  "releases": ai["releases"], "errors": ai["errors"]},
+                  "releases": clean_ai_updates(ai["releases"]), "errors": redact_deep(ai["errors"])},
            "manual": manual, "fix_checks": checks,
            "insights": {k: ins[k] for k in ("refreshed", "report_date", "sessions", "outcomes", "friction", "errors")}, "locks": locks, "safety_layer": safety_layer(), "text": text,
            "metrics": metrics, "canary": canary_state, "importance_note": importance_note, "predictions_checked": preds,
            "yes_status": past_yes, "yes_summary": yes_summary(past_yes), "agent_health": health_rows,
            "verdict_audit": verdict_audit(),
            "learning": {"repeats_of_rejected": repeats, "missed_last_month": len(missed)}, "alarms": alarm}
-    write_json(REVIEWS / f"{date}.json", out)
+    with review_lock():   # never in the middle of an "Okay, add it"
+        write_json(REVIEWS / f"{date}.json", out)
     activity("review", "ok", f"review {date} ready: {len(text.get('items') or [])} change(s) to how we work, {len(text.get('small_fixes') or [])} small fixes")
     if notify:
         n = len(text.get("items") or [])
@@ -2020,7 +2026,7 @@ def overdue_builds(notify: bool) -> list[dict]:
     return rows
 
 
-def decide(date: str, n: int, choice: str, notify: bool = False) -> dict:
+def decide(date: str, n: int, choice: str, notify: bool = False, pin: dict | None = None) -> dict:
     """Records the user's answer. A yes gets a builder and a build date; with notify the builder is told at once."""
     if choice not in ("yes", "no", "clear"):
         raise ValueError("choice: yes, no or clear")
@@ -2042,6 +2048,8 @@ def decide(date: str, n: int, choice: str, notify: bool = False) -> dict:
             pr = make_prediction(item, rev)
             if pr:
                 rec["prediction"] = pr
+        if choice == "yes" and pin:
+            rec.update(pin)   # what the owner's Touch ID approved, saved before the builder hears of it
         if choice == "yes":
             if not _day(rec.get("build_by")):   # missing or not a date: give it a fresh one
                 rec["builder"] = builder_name()
@@ -2064,6 +2072,134 @@ def decide(date: str, n: int, choice: str, notify: bool = False) -> dict:
         pass
     activity("decision", "ok", f"you said {choice} to #{n} ({cut(title, 80)}) from {date}")
     return items
+
+
+AI_SHOWN = ("company", "title", "plain", "for_hivey")   # what the page shows for one AI update
+
+
+def redact_deep(v):
+    """redact() on every string inside v, however deeply it sits in lists and dicts (keys too)."""
+    if isinstance(v, str):
+        return redact(v)
+    if isinstance(v, dict):
+        return {redact_deep(k) if isinstance(k, str) else k: redact_deep(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [redact_deep(x) for x in v]
+    return v
+
+
+class review_lock:
+    """One writer of review files at a time (a weekly review and an "Okay, add it" click), so a review rewritten in
+    between can't change which item the yes vote lands on."""
+    def __enter__(self):
+        REVIEWS.mkdir(parents=True, exist_ok=True)
+        self.f = open(REVIEWS / ".write.lock", "a")
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        fcntl.flock(self.f, fcntl.LOCK_UN)
+        self.f.close()
+
+
+def clean_ai_updates(ups) -> list[dict]:
+    """Every text value of every AI update, nested ones included, through redact() (the same password filter as the rest
+    of hivey), so a key copied from a release note is never saved in a review file, shown on the page or built."""
+    return [redact_deep(up) for up in (ups if isinstance(ups, list) else []) if isinstance(up, dict)]
+
+
+def ai_update_fp(up: dict) -> str:
+    """Fingerprint of exactly what the page shows for one AI update. The button sends the fingerprint of the text it was
+    shown next to, so a review refreshed in between can't swap what gets built."""
+    shown = {k: str(up.get(k) or "") for k in AI_SHOWN}
+    return hashlib.sha256(json.dumps(shown, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def adopt_message(date: str, i: int, up: dict) -> bytes:
+    """What the owner's finger signs for "Okay, add it" (the Touch ID prompt is written from it): the review, the update,
+    its title, the exact "for hivey" sentence that becomes the build instruction, and the fingerprint of the shown text."""
+    return json.dumps({"kind": "add-ai-update", "item": f"{date} news {i}", "review": date, "update": i,
+                       "title": str(up.get("title") or ""),
+                       "for_hivey": str(up.get("for_hivey") or ""), "fingerprint": ai_update_fp(up)},
+                      sort_keys=True, ensure_ascii=False).encode()
+
+
+def touchid_reason(message: bytes) -> str:
+    """The text the real Touch ID dialog shows for message, from the same tamper-locked helper that signs (no finger)."""
+    with tempfile.NamedTemporaryFile(suffix=".msg") as f:
+        f.write(message)
+        f.flush()
+        r = _touchid(["reason", f.name], timeout=60)
+    if r.returncode:
+        raise ValueError("Touch ID helper refused the message: " + cut(r.stderr.strip(), 200))
+    return r.stdout.strip()
+
+
+def item_fp(item: dict) -> str:
+    """Fingerprint of what the builder is told to build: the item's title, pattern, evidence and change."""
+    shown = {k: str(item.get(k) or "") for k in ("title", "pattern", "evidence", "change")}
+    return hashlib.sha256(json.dumps(shown, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def approval_intact(date: str, n: int) -> None:
+    """An item added with "Okay, add it" may only be built while item n of the review is still the one the owner's Touch
+    ID approved (same fingerprint). A review rewritten later can't hand the builder a different change on that approval."""
+    rec = (read_json(DECISIONS, {}).get(date) or {}).get(str(n)) or {}
+    if not rec.get("approved_fp"):
+        return
+    its = ((read_json(REVIEWS / f"{date}.json", {}) or {}).get("text") or {}).get("items") or []
+    item = its[n - 1] if 0 < n <= len(its) and isinstance(its[n - 1], dict) else {}
+    # recomputed from the item's current text (title, pattern, evidence, change), not read from a stored field
+    if not item or not secrets.compare_digest(item_fp(item), str(rec.get("approved_item_fp") or "")):
+        raise ValueError(f"{date}#{n} is no longer the change you approved with Touch ID, so it is not built; "
+                         f"click Okay, add it again on the news item")
+
+
+def owner_confirms(message: bytes) -> bool:
+    """Touch ID for one click (user, 2026-12-03, "1." to "each Okay, add it asks for your Touch ID"): only the owner's
+    finger makes the Secure Enclave sign, and the signature is checked against the pinned public key, so another
+    program on the Mac can't fake the click."""
+    sig, _why = user_sign(message)
+    return bool(sig and GOLIVE_PUBKEY and verify_sig(GOLIVE_PUBKEY, sig, message))
+
+
+def adopt_ai(date: str, i: int, fp: str) -> int:
+    """The owner clicked "Okay, add it" on an AI update and confirmed with Touch ID: it becomes an item of that review and
+    gets a yes, so it is built like any yes vote (builder, date, reviewer, go-live gate). fp is the fingerprint of the
+    text the page showed; if the update changed since, nothing is added. Clicking twice keeps the first item."""
+    if not DAY.fullmatch(date) or not (REVIEWS / f"{date}.json").is_file():
+        raise ValueError(f"no review for {date}")
+    with review_lock():   # read, add the item and vote in one go: nothing else rewrites the review meanwhile
+        rev = read_json(REVIEWS / f"{date}.json", {}) or {}
+        text = rev.get("text") or {}
+        ups = clean_ai_updates(text.get("ai_updates"))
+        if not (0 <= i < len(ups)):
+            raise ValueError("no such AI update")
+        up = ups[i]
+        if isinstance(up.get("adopted_n"), int):
+            return up["adopted_n"]
+        if not secrets.compare_digest(str(fp or ""), ai_update_fp(up)):
+            raise ValueError("this AI news changed since the page showed it; reload the page and look again")
+        if not owner_confirms(adopt_message(date, i, up)):
+            activity("decision", "warn", f"Okay, add it on AI update {i} from {date}: Touch ID not confirmed, nothing added")
+            raise PermissionError("Touch ID was not confirmed, so nothing was added")
+        items = text.setdefault("items", [])
+        items.append({"section": "ai", "title": "Add: " + cut(str(up.get("title") or ""), 90),
+                      "pattern": "a new AI feature from " + cut(str(up.get("company") or "another company"), 30),
+                      "evidence": str(up.get("plain") or ""), "change": str(up.get("for_hivey") or ""),
+                      "replaces": "the way we do it now", "check": "the builder says how it checked it works",
+                      "why": "You clicked Okay, add it on this AI update.", "effort": "small", "recommendation": "yes",
+                      "pattern_ids": [], "from_ai_update": i, "fingerprint": ai_update_fp(up)})
+        n = len(items)
+        up["adopted_n"] = n
+        text["ai_updates"] = ups          # saved filtered: the original fields are never written back
+        rev["text"] = text
+        if isinstance(rev.get("ai"), dict):   # an older review may hold unfiltered release notes or errors; never write them back
+            rev["ai"] = redact_deep(rev["ai"])
+        write_json(REVIEWS / f"{date}.json", rev)
+        decide(date, n, "yes", notify=True, pin={"approved_fp": ai_update_fp(up), "approved_item_fp": item_fp(items[n - 1]),
+                                                 "approved_by_touch_id": iso()})
+        return n
 
 
 # ---------------------------------------------------------------- status + page server
@@ -2108,6 +2244,11 @@ def page_state(date: str | None) -> dict:
             rev["alarms"] = alarms(lock_status(), rev.get("canary") or {})
         except Exception:  # noqa: BLE001 - keep the stored alarms if the live check fails
             pass
+    if rev and isinstance(rev.get("text"), dict):
+        # filtered news, each with the fingerprint its "Okay, add it" button sends back
+        rev["text"]["ai_updates"] = [u | {"fp": ai_update_fp(u)} for u in clean_ai_updates(rev["text"].get("ai_updates"))]
+    if rev and isinstance(rev.get("ai"), dict):   # older reviews saved release notes and errors unfiltered
+        rev["ai"] = redact_deep(rev["ai"])
     if time.time() - _live_cache["t"] > 20:
         _live_cache["v"] = {"operations": operations(refresh=False), "token_savers": token_savers()}
         _live_cache["t"] = time.time()
@@ -2118,7 +2259,12 @@ def page_state(date: str | None) -> dict:
             "yes_status": (ys := yes_status(read_json(DECISIONS, {}), now().date().isoformat())), "yes_summary": yes_summary(ys)}
 
 
+PAGE_TOKEN = secrets.token_urlsafe(24)   # new each time the page server starts; only the page it serves knows it
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
+    """Changes (votes, Okay add it, locks) need the page's own Origin and the token written into the page this server
+    served to the owner's browser; another website can't read the page, so it can't send the token."""
     server_version = "hivey-evolve"
     last_used = time.time()
     review_running = threading.Lock()
@@ -2140,7 +2286,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/ping":
             return self.answer(200, MARK + b" " + VERSION, "text/plain")
         if path in ("/", "/index.html"):
-            return self.answer(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+            page = PAGE.read_bytes().replace(b"</head>", f'<meta name="hivey-token" content="{PAGE_TOKEN}">\n</head>'.encode(), 1)
+            return self.answer(200, page, "text/html; charset=utf-8")
         if path == "/api/state":
             q = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
             date = q.get("date") if re.fullmatch(r"\d{4}-\d{2}-\d{2}", q.get("date", "")) else None
@@ -2155,6 +2302,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         port = self.server.server_address[1]
         if self.headers.get("Origin") not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
             return self.answer(403, b'{"ok":false,"error":"only the self-improve page can do this"}')
+        if not secrets.compare_digest(self.headers.get("X-Hivey-Token") or "", PAGE_TOKEN):
+            return self.answer(403, b'{"ok":false,"error":"reload the self-improve page and try again"}')
         try:
             req = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 65536)) or b"{}")
         except ValueError:
@@ -2163,6 +2312,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.path == "/api/decide":
                 items = decide(str(req.get("date")), int(req.get("n")), str(req.get("choice")), notify=True)
                 return self.answer(200, json.dumps({"ok": True, "decisions": items}).encode())
+            if self.path == "/api/adopt":
+                n = adopt_ai(str(req.get("date")), int(req.get("i")), str(req.get("fp") or ""))
+                return self.answer(200, json.dumps({"ok": True, "n": n}).encode())
             if self.path == "/api/missed":
                 rec = missed_add(str(req.get("text") or ""))
                 return self.answer(200, json.dumps({"ok": True, "missed": rec}).encode())
@@ -2183,6 +2335,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         Handler.review_running.release()
                 threading.Thread(target=run, daemon=True).start()
                 return self.answer(200, b'{"ok":true,"started":true}')
+        except PermissionError as e:
+            return self.answer(403, json.dumps({"ok": False, "error": str(e)}).encode())
         except (ValueError, TypeError) as e:
             return self.answer(400, json.dumps({"ok": False, "error": str(e)}).encode())
         return self.answer(404, b'{"ok":false,"error":"not found"}')
@@ -2455,6 +2609,8 @@ def critic_review(proposal: str, diff: str, evidence: str, item: str | None, use
     asked = redact((user_asked or "").strip())[:300]
     if item is not None and not ITEM_RE.fullmatch(item):
         raise ValueError(f"item must be written <date>#<n>, e.g. 2026-11-19#1 (got {item!r})")
+    if item:
+        approval_intact(item.split("#")[0], int(item.split("#")[1]))
     if not item:
         return _critic_review(proposal, diff, evidence, item, asked)
     STATE.mkdir(parents=True, exist_ok=True)
@@ -2775,6 +2931,10 @@ def mark_built(date: str, n: int, commit: str) -> dict:
     rec = (d.get(date) or {}).get(str(n))
     if not rec or rec.get("choice") != "yes":
         raise ValueError(f"{item} is not an approved item")
+    approval_intact(date, n)
+    if rec.get("approved_by_touch_id") and str(last.get("ts") or "") < str(rec["approved_by_touch_id"]):
+        raise ValueError(f"{item}: the critic verdict {last['sha'][:12]} is older than your Touch ID approval of this change, "
+                         f"so it can't count; the builder needs a new critic pass")
     if rec.get("built"):
         raise ValueError(f"{item} is already marked built ({rec.get('commit')}); it is not overwritten")
     if last["kind"] == "golive" and not golive_valid(last, all_e[:idx[-1]]):

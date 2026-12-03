@@ -7,6 +7,8 @@
 //   touchid sign <blob> <msg-file>             asks for Touch ID, prints the signature (base64 DER). The prompt is built
 //                                              from the message itself (what, which item, which verdict), never from the
 //                                              caller, so a caller can't show one thing and sign another.
+//   touchid reason <msg-file>                   prints the prompt sign would show for this message (no finger, no key), so a
+//                                              test can check the real dialog text
 //   touchid verify <pub-b64> <sig-b64> <msg-file>
 //   touchid selftest x                         verify accepts a good signature and refuses a changed message (throwaway
 //                                              in-memory key, nothing written); prints its public key and signature
@@ -38,18 +40,26 @@ case "keygen":
         print(key.publicKey.derRepresentation.base64EncodedString())
     } catch { fail(2, "keygen: \(error)") }
 
-case "sign":
-    guard a.count == 4, let msg = FileManager.default.contents(atPath: a[3]),
-          let blob = FileManager.default.contents(atPath: a[2]),
+case "sign", "reason":
+    guard a.count == (a[1] == "sign" ? 4 : 3), let msg = FileManager.default.contents(atPath: a[a.count - 1]),
           let j = try? JSONSerialization.jsonObject(with: msg) as? [String: Any],
-          let kind = j["kind"] as? String, let item = j["item"] as? String else { fail(2, "sign: bad arguments") }
+          let kind = j["kind"] as? String, let item = j["item"] as? String else { fail(2, "\(a[1]): bad arguments") }
     let verdict = String(((j["critic_sha"] ?? j["after"]) as? String ?? "?").prefix(12))
     let reason: String
     switch kind {
     case "golive": reason = "approve going live with self-improve item \(item) (answers critic verdict \(verdict))"
     case "round": reason = "allow another critic round for self-improve item \(item) (after verdict \(verdict))"
-    default: fail(2, "sign: unknown kind \(kind)")
+    case "add-ai-update":
+        // "Okay, add it" on AI news (user, 2026-12-03): the dialog shows the exact sentence that becomes the build
+        // instruction, so the finger approves what gets built.
+        guard let what = j["for_hivey"] as? String, !what.isEmpty, let title = j["title"] as? String else {
+            fail(2, "\(a[1]): add-ai-update needs title and for_hivey")
+        }
+        reason = "add to hivey (\(title)): \(what)"
+    default: fail(2, "\(a[1]): unknown kind \(kind)")
     }
+    if a[1] == "reason" { print(reason); exit(0) }
+    guard let blob = FileManager.default.contents(atPath: a[2]) else { fail(2, "sign: bad arguments") }
     let ctx = LAContext()
     ctx.localizedFallbackTitle = ""   // hides "Enter Password"
     ctx.localizedReason = reason

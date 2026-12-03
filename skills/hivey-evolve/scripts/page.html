@@ -448,9 +448,13 @@ function render(){
 
   // ai
   const au=r?.text?.ai_updates||[];
-  $("#aiList").innerHTML=au.map(a=>`<div class="card"><span class="tag ai">${esc(a.company)}</span><h4 style="margin:8px 0 4px">${esc(a.title)}</h4>
-     <div>${esc(a.plain)}</div>${a.for_hivey?`<div class="small" style="margin-top:6px;color:${/not relevant/i.test(a.for_hivey)?"var(--muted)":"var(--mint2)"}"><b>For hivey:</b> ${esc(a.for_hivey)}</div>`:""}</div>`).join("")
+  $("#aiList").innerHTML=au.map((a,i)=>`<div class="card"><span class="tag ai">${esc(a.company)}</span><h4 style="margin:8px 0 4px">${esc(a.title)}</h4>
+     <div>${esc(a.plain)}</div>${a.for_hivey?`<div class="small" style="margin-top:6px;color:${/not relevant/i.test(a.for_hivey)?"var(--muted)":"var(--mint2)"}"><b>For hivey:</b> ${esc(a.for_hivey)}</div>`:""}
+     ${Number.isInteger(a.adopted_n)?`<div class="small" style="margin-top:8px;color:var(--good)">✓ Added as change #${a.adopted_n}: hivey is building it.</div>`
+       :(a.for_hivey&&!/not relevant/i.test(a.for_hivey)&&a.fp?`<button data-adopt="${i}" data-fp="${esc(a.fp)}" style="margin-top:8px">👍 Okay, add it</button>`:"")}</div>`).join("")
      || `<div class="card empty"><span class="em">🛰️</span>AI news will show up after the first review.</div>`;
+
+  document.querySelectorAll("button[data-adopt]").forEach(b=>b.onclick=()=>(toast("👆 Touch ID: check the sentence in the dialog, then touch the sensor"),post("/api/adopt",{date:r.date,i:+b.dataset.adopt,fp:b.dataset.fp})).then(x=>{toast("👍 Added as change #"+x.n+": hivey builds it");load()}).catch(e=>toast("Couldn't add: "+e.message)));
 
   // results
   const ys=S.yes_status||[], yc={"built, number moved":"var(--good)","built, number didn't move":"var(--bad)","not built, overdue":"var(--bad)","not built":"var(--warn)"};
@@ -481,7 +485,8 @@ function secName(s){return {agents:"🤖 agents change",you:"🙋 you change",hi
 function stepName(s){return {review:"📬 Review",filter:"🧹 Filter",patterns:"🧩 Patterns",health:"⬢ Health check","ai-news":"✨ AI news",manual:"🙋 Manual work",
   locks:"🔒 Locks",summary:"✍️ Summary",notify:"💬 Slack",decision:"👍 Your answer",hooks:"📝 Hooks",schedule:"🗓️ Schedule"}[s]||esc(s)}
 
-async function post(url,body){const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+async function post(url,body){const tok=document.querySelector('meta[name="hivey-token"]')?.content||"";
+  const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json","X-Hivey-Token":tok},body:JSON.stringify(body)});
   const j=await r.json().catch(()=>({})); if(!r.ok||j.ok===false) throw new Error(j.error||r.status); return j}
 function impHtml(it){const m=it.importance; if(!m) return "";
   const pct=v=>Math.round((+v||0)*100)+"%";
