@@ -1607,7 +1607,7 @@ function renderAll() {
 // ---------------------------------------------------------------- the session picker (Agents, Tasks, Board, List)
 // One dropdown: every hivey session with how many of its agents are active; picking one shows only its agents.
 // "＋ New session…" asks for a name and starts it (a terminal opens on it).
-let sessEdit = null;  // the name box: { mode: 'new' } or { mode: 'rename', name }
+let sessEdit = null;  // the name box: { mode: 'new' }, { mode: 'rename', name } or the delete check { mode: 'delete', name }
 // a session's name on these pages: the one you gave it (✎ Rename, kept on the fleet server), else hivey's own
 const sessLabel = name => ui.sessionLabels?.[name] || name;
 const saveLabels = () => { save(); renderAll(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_labels: ui.sessionLabels || {} }) }).catch(() => {}); };
@@ -1618,15 +1618,19 @@ function sessPicker() {
   const list = sessList();
   if (ui.hvSession && !list.some(s => s.name === ui.hvSession)) ui.hvSession = '';
   const pins = (ui.pinnedSessions || []).filter(p => list.some(s => s.name === p));
+  if (sessEdit?.mode === 'delete') return `<span class="newsess"><span class="ask">Delete session ${esc(sessLabel(sessEdit.name))}? It has no agents.</span><button data-mk class="danger">Delete</button><button data-cancel>×</button></span>`;
   if (sessEdit) return `<span class="newsess"><input maxlength="40" placeholder="${sessEdit.mode === 'new' ? 'New session name' : 'Name shown for ' + esc(sessEdit.name)}" value="${sessEdit.mode === 'rename' ? esc(sessLabel(sessEdit.name)) : ''}" spellcheck="false"><button data-mk>${sessEdit.mode === 'new' ? 'Create' : 'Rename'}</button><button data-cancel>×</button></span>`;
   const n = name => agents.filter(a => (name === null || sessOf(a) === name) && roomOf(a) === 'active').length;
   const pinBtns = pins.map(p => { const s = list.find(x => x.name === p);
     return `<button data-sesspin="${esc(p)}" class="sesspin${ui.hvSession === p ? ' on' : ''}${s.running ? '' : ' stopped'}" title="Show only session ${esc(sessLabel(p))}'s agents">${esc(sessLabel(p))} <b>${s.running ? n(p) : '–'}</b></button>`; }).join('');
   const cur = ui.hvSession, pinned = pins.includes(cur);
+  // pinned sessions are their own buttons: the dropdown lists the others (and says "More sessions" while a pinned one is shown)
   return `${pinBtns}<select data-sesspick class="vt rtheme" title="Which hivey session's agents to show">
+    ${pinned ? `<option value="${esc(cur)}" hidden selected>More sessions</option>` : ''}
     <option value="">All sessions · ${n(null)}</option>
-    ${list.map(s => `<option value="${esc(s.name)}" ${ui.hvSession === s.name ? ' selected' : ''}>${esc(sessLabel(s.name))} · ${s.running ? n(s.name) : 'stopped'}</option>`).join('')}
+    ${list.filter(s => !pins.includes(s.name)).map(s => `<option value="${esc(s.name)}" ${ui.hvSession === s.name ? ' selected' : ''}>${esc(sessLabel(s.name))} · ${s.running ? n(s.name) : 'stopped'}</option>`).join('')}
     ${cur ? `<option value="+pin">${pinned ? `☆ Unpin ${esc(sessLabel(cur))}` : `★ Pin ${esc(sessLabel(cur))} on top`}</option><option value="+rename">✎ Rename ${esc(sessLabel(cur))}…</option>` : ''}
+    ${cur && cur !== 'default' && !agents.some(a => sessOf(a) === cur) ? `<option value="+delete">🗑 Delete ${esc(sessLabel(cur))}…</option>` : ''}
     <option value="+new">＋ New session…</option></select>`;
 }
 function wireSess(box, redraw) {
@@ -1637,6 +1641,7 @@ function wireSess(box, redraw) {
       ui.pinnedSessions = p.includes(c) ? p.filter(x => x !== c) : [...p, c];
       return savePins();
     }
+    if (sel.value === '+delete') { sessEdit = { mode: 'delete', name: ui.hvSession }; return redraw(); }
     if (sel.value === '+new' || sel.value === '+rename') {
       sessEdit = sel.value === '+new' ? { mode: 'new' } : { mode: 'rename', name: ui.hvSession };
       redraw(); const i = box.querySelector('.newsess input'); i?.focus(); i?.select(); return;
@@ -1645,12 +1650,37 @@ function wireSess(box, redraw) {
   };
   box.querySelectorAll('[data-sesspin]').forEach(b => b.onclick = () => {
     ui.hvSession = ui.hvSession === b.dataset.sesspin ? '' : b.dataset.sesspin; roomPick = null; save(); renderAll(); });
+  const cancel = () => { sessEdit = null; redraw(); };
+  if (sessEdit?.mode === 'delete') {
+    const name = sessEdit.name;
+    box.querySelector('[data-cancel]').onclick = cancel;
+    box.querySelector('[data-mk]').onclick = async e => {
+      e.target.disabled = true;
+      toast(`Deleting session ${sessLabel(name)}…`);
+      try {
+        const r = await fetch('/hv-fleet-action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'delete-hv-session', session: name }) });
+        const j = await r.json();
+        toast(j.message || (j.ok ? `Session ${name} deleted` : `Could not delete session ${name}`));
+        if (j.ok) {
+          ui.hvSession = '';
+          if (ui.sessionLabels?.[name]) { ui.sessionLabels = { ...ui.sessionLabels }; delete ui.sessionLabels[name]; saveLabels(); }
+          if ((ui.pinnedSessions || []).includes(name)) { ui.pinnedSessions = ui.pinnedSessions.filter(x => x !== name); savePins(); }
+          data.sessions = (data.sessions || []).filter(s => s.name !== name);
+          save();
+          fetch('/hv-fleet-refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"quick":true}' }).then(() => setTimeout(poll, 2500)).catch(() => {});
+        }
+      } catch { toast('The fleet server did not answer'); }
+      sessEdit = null; renderAll();
+    };
+    return;
+  }
   const inp = box.querySelector('.newsess input');
   if (!inp) return;
-  const cancel = () => { sessEdit = null; redraw(); };
   const make = async () => {
     if (sessEdit?.mode === 'rename') {
       const label = inp.value.trim().replace(/\s+/g, ' ').slice(0, 40), name = sessEdit.name;
+      const taken = sessList().find(s => s.name !== name && (s.name.toLowerCase() === label.toLowerCase() || sessLabel(s.name).toLowerCase() === label.toLowerCase()));
+      if (label && taken) return toast(`${label} is already the name of another session${taken.name !== label ? ` (${taken.name})` : ''}: pick another`);
       ui.sessionLabels = { ...(ui.sessionLabels || {}) };
       if (!label || label === name) delete ui.sessionLabels[name]; else ui.sessionLabels[name] = label;
       sessEdit = null; saveLabels();
@@ -1658,7 +1688,7 @@ function wireSess(box, redraw) {
     }
     const name = inp.value.trim().toLowerCase().replace(/\s+/g, '-');
     if (!/^[\w.-]{1,40}$/.test(name)) return toast('Use letters, numbers, - or _ for the name');
-    if (sessList().some(s => s.name === name)) return toast(`Session ${name} already exists`);
+    if (sessList().some(s => s.name === name || sessLabel(s.name).toLowerCase() === name)) return toast(`A session is already called ${name}`);
     toast(`Starting session ${name}…`);
     try {
       const r = await fetch('/hv-fleet-action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'new-hv-session', session: name }) });

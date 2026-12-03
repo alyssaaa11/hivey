@@ -567,8 +567,54 @@ fn hibernate(
         }
         return Err(format!("cannot stop process group {pgid}"));
     }
+    if !restart {
+        close_attach_windows(&info.pane_id);
+    }
     Ok(())
 }
+
+/// The `pkill -f` pattern for terminal windows that show only this pane of this session (`hivey agent attach
+/// <pane>`, as the fleet page's 🖥️ Terminal opens; named sessions add `--session <name>`). None when the pane
+/// id has characters a pattern would need to escape.
+fn attach_pattern(session: Option<&str>, pane_id: &str) -> Option<String> {
+    let plain = |t: &str| {
+        !t.is_empty()
+            && t.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_'))
+    };
+    if !plain(pane_id) {
+        return None;
+    }
+    let session = match session {
+        Some(name) if plain(&name.replace('.', "x")) => {
+            format!("--session {} ", name.replace('.', "\\."))
+        }
+        Some(_) => return None,
+        None => String::new(),
+    };
+    Some(format!("hivey {session}agent attach {pane_id}( |$)"))
+}
+
+/// A hibernated agent's own terminal windows close with it: their attach client ends, and the window's
+/// shell after it (`…; exit 0`). Windows on the whole session are left alone.
+#[cfg(unix)]
+fn close_attach_windows(pane_id: &str) {
+    let Some(pattern) = attach_pattern(crate::session::active_name().as_deref(), pane_id) else {
+        return;
+    };
+    let result = std::process::Command::new("pkill")
+        .args(["-TERM", "-f", &pattern])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    if let Err(err) = result {
+        tracing::debug!("hibernate: cannot close the terminal windows of {pane_id}: {err}");
+    }
+}
+
+#[cfg(not(unix))]
+fn close_attach_windows(_pane_id: &str) {}
 
 fn program_name(argv0: Option<&str>) -> Option<&str> {
     argv0.map(|arg| arg.rsplit('/').next().unwrap_or(arg))
@@ -717,6 +763,20 @@ fn group_alive(_pgid: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attach_pattern_matches_only_this_pane_and_session() {
+        assert_eq!(
+            attach_pattern(None, "w2:p1").as_deref(),
+            Some("hivey agent attach w2:p1( |$)")
+        );
+        assert_eq!(
+            attach_pattern(Some("my.apps"), "w2:p1").as_deref(),
+            Some("hivey --session my\\.apps agent attach w2:p1( |$)")
+        );
+        assert_eq!(attach_pattern(None, "w2:p1;rm"), None);
+        assert_eq!(attach_pattern(Some("a b"), "w2:p1"), None);
+    }
 
     fn args(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()

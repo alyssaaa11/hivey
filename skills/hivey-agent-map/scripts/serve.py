@@ -36,6 +36,8 @@ trigger them:
                             terminal tab into the current hivey session (message: {"pane", "text"}),
                             {"action": "new-hv-session", "session": "<name>"} starts a new named session in a
                             new terminal (the fleet page's ＋ New session),
+                            {"action": "delete-hv-session", "session": "<name>"} stops and deletes an
+                            empty named session (no agents, no swarms),
                             {"action": "stop-session", "session": "<name>"} stops a non-default session (all
                             its agents) and closes its terminal windows, or
                             {"id": "wN:p1" | "<session>/wN:p1", "action": "focus" | "compact" | "clear"} for a desk on the
@@ -588,7 +590,8 @@ def open_agent_terminal(exe: str, session: str | None, pane: str, name: str = ""
     if tty and raise_tty(tty):
         return True
     where = "" if not session or session == "default" else f" --session {shlex.quote(session)}"
-    cmd = f"{shlex.quote(exe)}{where} agent attach {shlex.quote(pane)} --takeover; exit"  # not exec: see open_session_terminal
+    # not exec: see open_session_terminal; exit 0: the window closes when hibernation ends the attach
+    cmd = f"{shlex.quote(exe)}{where} agent attach {shlex.quote(pane)} --takeover; exit 0"
     return open_in_terminal(cmd, profile_args(name or pane), f"agent-{session or 'default'}-{pane}")
 
 
@@ -808,6 +811,44 @@ def stop_session(session: str) -> tuple[bool, str]:
     return True, f"session {session} stopped" + (f", {closed} terminal closed" if closed else "")
 
 
+def delete_hv_session(session: str) -> tuple[bool, str]:
+    """🗑 Delete on the fleet page: an empty named session (no agents, no swarms registered in it) is stopped,
+    its terminal windows closed, and deleted. A session with agents is refused: move or stop them first."""
+    exe = hivey_bin()
+    if not exe or not SESSION_NAME.match(session or ""):
+        return False, "unknown session"
+    if session == "default":
+        return False, "the default session cannot be deleted"
+    listed = subprocess.run([exe, "session", "list", "--json"], capture_output=True, text=True, timeout=20)
+    try:
+        info = next((x for x in json.loads(listed.stdout or "{}").get("sessions") or [] if x.get("name") == session), None)
+    except (ValueError, AttributeError):
+        info = None
+    if not info:
+        return False, f"there is no session {session}"
+    try:
+        roots = json.loads((Path(info.get("session_dir") or "") / "swarms.json").read_text()).get("roots") or []
+    except (OSError, ValueError, AttributeError):
+        roots = []
+    if roots:
+        return False, f"session {session} still has {len(roots)} swarm{'s' if len(roots) > 1 else ''} registered: not empty"
+    if info.get("running"):
+        panes = hv(exe, info.get("socket_path"), "pane", "list", timeout=20)
+        try:
+            agents = [p for p in json.loads(panes.stdout or "{}")["result"]["panes"] if p.get("agent")]
+        except (ValueError, KeyError, TypeError):
+            return False, f"could not read session {session}'s panes"
+        if agents:
+            return False, f"session {session} still has {len(agents)} agent{'s' if len(agents) > 1 else ''}: not empty"
+        ok, msg = stop_session(session)
+        if not ok:
+            return False, msg
+    p = subprocess.run([exe, "session", "delete", session], capture_output=True, text=True, timeout=30)
+    if p.returncode != 0:
+        return False, (p.stderr or p.stdout).strip()[-200:] or "delete failed"
+    return True, f"session {session} deleted"
+
+
 def new_hv_session(session: str) -> tuple[bool, str]:
     """＋ New session on the fleet page: start a new named hivey session in a new terminal (`hivey --session <name>`
     creates it); the page then shows it in its session bar."""
@@ -972,6 +1013,8 @@ def fleet_action(desk_id: str, action: str, session: str = "", path: str = "", t
             else (False, f"could not open a terminal on session {session}")
     if action == "stop-session":
         return stop_session(session)
+    if action == "delete-hv-session":  # the fleet page's 🗑 Delete on an empty session
+        return delete_hv_session(session)
     if action == "new-hv-session":  # the fleet page's ＋ New session: a terminal on a new named session
         return new_hv_session(session)
     if action == "job-board":
