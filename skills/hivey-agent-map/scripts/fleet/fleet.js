@@ -573,6 +573,7 @@ async function decide(a, yes, btn) {
 }
 // 💬 Chat opens the hivey app's rich chat. Outside the app (a browser) there is no chat here any more:
 // it opens the agent's terminal instead (the old terminal console with a message box is gone).
+const roomish = () => ui.view === 'room' || ui.view === 'tasks';  // both draw the 3D room
 function openChat(a) {
   if (openInApp(a)) return;
   if (a.superapp) { toast(`${a.name} is a hivey app chat: open it in the hivey app`); return; }  // it has no terminal to show
