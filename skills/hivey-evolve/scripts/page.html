@@ -372,7 +372,11 @@ function render(){
       <p class="muted" style="margin-bottom:0">${esc(t.health||"")}</p>
       <div class="grid g4" style="margin-top:14px">
         ${kpi(r.counts.facts,"notes read")}${kpi(r.counts.noise,"harmless ones dropped")}${kpi((r.patterns||[]).length,"patterns found","warn")}${kpi((t.items||[]).length,"changes to how we work","good")}
-      </div>${r.importance_note?`<p class="muted small" style="margin:10px 0 0">Order: ${esc(r.importance_note)}. ${r.canary?esc(r.canary.plain):""}</p>`:""}</div>`;
+      </div>${r.importance_note?`<p class="muted small" style="margin:10px 0 0">Order: ${esc(r.importance_note)}. ${r.canary?esc(r.canary.plain):""}</p>`:""}</div>`
+      +((r.agent_health||[]).length?`<div class="card"><h4 style="margin:0 0 8px">Each agent this week</h4><table class="small" style="width:100%;border-collapse:collapse">
+        <tr class="muted"><td>Agent</td><td>Failures per 100 sessions</td><td>Last week</td><td>Failing jobs</td><td>Cost</td></tr>
+        ${r.agent_health.map(a=>`<tr${a.worse?' style="color:var(--bad)"':""}><td>${a.worse?"⚠ ":""}${esc(a.agent)}</td><td>${a.failures_per_100} (${a.failures})</td>
+        <td>${a.failures_per_100_before??"–"}</td><td>${a.jobs_failing}</td><td>$${a.cost_usd}</td></tr>`).join("")}</table></div>`:"");
     $("#items").innerHTML=(t.items||[]).map((it,i)=>{const n=i+1,d=(S.decisions||{})[n]?.choice;
       return `<div class="card item"><div class="row"><span class="tag ${esc(it.section)}">${secName(it.section)}</span>
         <span class="tag">${esc(it.effort||"")} effort</span>${it.recommendation==="yes"?'<span class="tag" style="color:var(--good)">hivey says yes</span>':""}</div>

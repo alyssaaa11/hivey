@@ -85,7 +85,7 @@ DEFAULTS = {
     # an agent's weekly hivey proposals report (superintel writes reports/hivey-proposals_YYYY-MM-DD.md)
     "proposals_glob": "~/agents/*/reports/hivey-proposals_*.md",
     # the only new AI source: other companies' release notes, from GitHub releases
-    "release_repos": {"openai": "openai/codex", "google": "google-gemini/gemini-cli"},
+    "release_repos": {"anthropic": "anthropics/claude-code", "openai": "openai/codex", "google": "google-gemini/gemini-cli"},
     # files the self-improvement loop must never change without the user's yes
     "protected": [
         "~/.claude/hooks/hivey-safety.py",
@@ -541,7 +541,7 @@ def operations(refresh: bool = False) -> dict:
         bad_status = str(j.get("status", "")).lower() not in ("ok", "running", "", "not loaded")
         if bad_status or JOB_ERR.search(tail):
             last = next((l for l in reversed(run) if JOB_ERR.search(l)), (run or j.get("tail") or [""])[-1])
-            failing.append({"name": j.get("name"), "status": j.get("status"), "says_ok": str(j.get("status")).lower() == "ok",
+            failing.append({"name": j.get("name"), "agent": agent_label(j.get("agent")) or "", "status": j.get("status"), "says_ok": str(j.get("status")).lower() == "ok",
                             "line": cut(redact(last), 200), "schedule": j.get("schedule")})
     usage = snap.get("usage") or {}
     agents = usage.get("agents") or []
@@ -555,8 +555,10 @@ def operations(refresh: bool = False) -> dict:
         "live_agents": len(snap.get("live_agents") or []),
         "cost_usd": round(float(usage.get("total_cost_usd") or 0), 2),
         "tokens": int(usage.get("total_tokens") or 0),
-        "top_agents": [{"agent": a.get("agent") or a.get("name"), "cost_usd": round(float(a.get("cost_usd") or 0), 2),
+        "top_agents": [{"agent": agent_label(a.get("agent") or a.get("name")) or "(name hidden)", "cost_usd": round(float(a.get("cost_usd") or 0), 2),
                         "tokens": int(a.get("tokens") or a.get("total_tokens") or 0)} for a in agents[:6]],
+        "agent_costs": {agent_label(a.get("agent") or a.get("name")): round(float(a.get("cost_usd") or 0), 2)
+                        for a in agents if agent_label(a.get("agent") or a.get("name"))},
         "daily_cost": usage.get("daily_cost_by_provider") or {},
         "unlogged_spend": unlogged[:10],
         "claude": live_claude(),
@@ -991,6 +993,11 @@ result is checked, and a failure messages the owner the same day").
   state ("built, number moved", "built, number didn't move", "built, waiting for its check", "not built, overdue"
   or "not built") and build date. Open the headline and health with them (how many built and moved, built and not
   moved, not built). Never propose a new item that repeats a not-built yes: name the old item id instead.
+- agents_got_worse lists only the agents whose failure rate rose this week (at most 10; failures per 100 sessions
+  now and last week, failing jobs, cost). Name each in "health" with its two numbers. An item can be about one agent: use its numbers as evidence.
+- releases are other companies' new versions (Anthropic's Claude Code, OpenAI's Codex, Google's Gemini CLI). Put
+  each in "ai_updates"; in "for_hivey" say in one sentence what we would add or change in hivey or the agents, or
+  'not relevant'.
 - rejected_items are things the owner said no to. Don't bring one back unless there is NEW evidence, and then
   say what is new. missed_problems_known_blind_spots are problems the owner says earlier reviews missed:
   look for them in the data and say whether you see them.
@@ -1448,6 +1455,74 @@ METRICS_PLAIN = {
 }
 
 
+AGENT_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}")
+
+
+def agent_label(name) -> str | None:
+    """A plain agent name, or None: anything else, or a name shaped like a key ("sk-..."), never goes further."""
+    name = str(name or "")
+    return name if AGENT_LABEL.fullmatch(name) and not SECRET.search(name) and redact(name) == name else None
+
+
+def agent_health(kept: list[dict], facts: list[dict], ops: dict, before: list[dict] | None = None) -> list[dict]:
+    """One row per agent (user, 2026-12-03: "mesure the healty of each agent"): real tool failures, sessions,
+    failures per 100 sessions, failing jobs and cost this week, plus last week's rate. "worse" means its failure
+    rate rose with at least 2 failures, so one agent getting worse can't hide in the total. Names only, no text."""
+    rows: dict[str, dict] = {}
+
+    def row(name):
+        name = agent_label(name)
+        if not name:
+            return None   # a name that looks like a key ("sk-...") is skipped, never sent to the model
+        return rows.setdefault(name, {"agent": name, "failures": 0, "sessions": 0, "jobs_failing": 0, "cost_usd": 0.0})
+
+    for f in kept:
+        if (r := row(f.get("agent"))):
+            r["failures"] += 1
+    for f in facts:
+        if f.get("event") == "SessionEnd" and (r := row(f.get("agent"))):
+            r["sessions"] += 1
+    for j in ops.get("jobs_failing") or []:
+        if (r := row(j.get("agent"))):
+            r["jobs_failing"] += 1
+    for name, cost in (ops.get("agent_costs") or {}).items():
+        if (r := row(name)) and isinstance(cost, (int, float)):
+            r["cost_usd"] = round(float(cost), 2)
+    old = {b.get("agent"): b for b in before or [] if isinstance(b, dict)}
+    out = []
+    for r in rows.values():
+        r["failures_per_100"] = per100(r["failures"], max(1, r["sessions"]))
+        prev = (old.get(r["agent"]) or {}).get("failures_per_100")
+        r["failures_per_100_before"] = prev if isinstance(prev, (int, float)) else None
+        r["worse"] = r["failures_per_100_before"] is not None and r["failures"] >= 2 and r["failures_per_100"] > r["failures_per_100_before"]
+        out.append(r)
+    out.sort(key=lambda r: (not r["worse"], -(r["failures"] + r["jobs_failing"]), -r["cost_usd"]))
+    return out
+
+
+def ops_for_prompt(ops: dict) -> dict:
+    """The operations fields the weekly Claude review gets, as before this change: agent_costs and the new per-job agent
+    label stay local (page and per-agent table), so only worse_for_prompt() adds agent data to the prompt (user yes,
+    2026-12-03, at most 10 agents)."""
+    out = {k: ops.get(k) for k in ("jobs_total", "jobs_failing", "live_agents", "cost_usd", "tokens", "top_agents")}
+    out["jobs_failing"] = [{k: v for k, v in j.items() if k != "agent"} for j in out["jobs_failing"] or []]
+    return out
+
+
+def worse_for_prompt(rows: list[dict], cap: int = 10) -> list[dict]:
+    """Only the agents that got worse go to the weekly Claude review (names and numbers, at most cap): the full table
+    stays on the page, so the prompt grows by at most ~1,800 characters instead of one row per agent."""
+    return [r for r in rows if r.get("worse")][:cap]
+
+
+def last_agent_health(date: str) -> list[dict]:
+    """agent_health from the newest review before this date."""
+    for p in sorted(REVIEWS.glob("*.json"), reverse=True):
+        if p.stem < date:
+            return (read_json(p, {}) or {}).get("agent_health") or []
+    return []
+
+
 def metrics_now(kept: list[dict], sessions: int, ops: dict, manual: list[dict]) -> dict:
     sig = sig_counts(kept)
     m = {"sessions": sessions,
@@ -1814,6 +1889,9 @@ def review(no_llm: bool, model: str | None, notify: bool, days: int) -> int:
         write_json(DECISIONS, decisions_all)
         activity("predictions", "ok", "; ".join(f"#{p['n']} from {p['review']}: {p['status']}" for p in preds))
         record_outcomes(preds)
+    health_rows = agent_health(kept, facts, ops, last_agent_health(date))
+    activity("agent-health", "warn" if any(r["worse"] for r in health_rows) else "ok",
+             f"{len(health_rows)} agents measured, {sum(r['worse'] for r in health_rows)} got worse")
     past_yes = yes_status(decisions_all, date)
     activity("yes-votes", "warn" if any(r["state"] != YES_STATES[0] for r in past_yes) else "ok",
              yes_summary(past_yes) or "no past yes votes")
@@ -1823,13 +1901,14 @@ def review(no_llm: bool, model: str | None, notify: bool, days: int) -> int:
         "window_days": days,
         "patterns": [{k: p[k] for k in ("id", "count", "agents", "sessions", "signature", "examples")} for p in patterns],
         "compaction_summaries": [{"agent": c["agent"], "ts": c["ts"], "summary": cut(c.get("summary", ""), 1500)} for c in compacts[-10:]],
-        "operations": {k: ops[k] for k in ("jobs_total", "jobs_failing", "live_agents", "cost_usd", "tokens", "top_agents")}
+        "operations": ops_for_prompt(ops)
                       | {"claude_processes": ops["claude"]["total"], "possible_duplicates": ops["claude"]["duplicates"]},
         "token_savers": [{k: s[k] for k in ("name", "on", "detail")} for s in savers],
         "anthropic_digest": ai["anthropic"], "agent_proposals_report": ai["proposals"], "releases": ai["releases"],
         "repeated_requests_typed_by_owner": manual,
         "approved_fixes_last_weeks": checks,
         "past_yes_votes": past_yes,
+        "agents_got_worse": worse_for_prompt(health_rows),
         "daily_small_fixes": daily_week(since),
         "history": review_history(started.date().isoformat()),
         "metrics_now": {k: v for k, v in metrics.items() if k != "signature_rates"} | {"metric_names": METRICS_PLAIN},
@@ -1870,7 +1949,7 @@ def review(no_llm: bool, model: str | None, notify: bool, days: int) -> int:
            "manual": manual, "fix_checks": checks,
            "insights": {k: ins[k] for k in ("refreshed", "report_date", "sessions", "outcomes", "friction", "errors")}, "locks": locks, "safety_layer": safety_layer(), "text": text,
            "metrics": metrics, "canary": canary_state, "importance_note": importance_note, "predictions_checked": preds,
-           "yes_status": past_yes, "yes_summary": yes_summary(past_yes),
+           "yes_status": past_yes, "yes_summary": yes_summary(past_yes), "agent_health": health_rows,
            "verdict_audit": verdict_audit(),
            "learning": {"repeats_of_rejected": repeats, "missed_last_month": len(missed)}, "alarms": alarm}
     write_json(REVIEWS / f"{date}.json", out)

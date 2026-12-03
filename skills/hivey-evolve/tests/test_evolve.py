@@ -795,5 +795,101 @@ class YesVoteTests(Base):
         self.assertEqual(self.sent, [])
 
 
+class NewsAndAgentHealthTests(Base):
+    """Claude Code's releases are watched and each agent gets its own health row (user, 2026-12-03)."""
+    def setUp(self):
+        super().setUp()
+        self.sent = []
+        self.ev.send_agent = lambda target, text: (self.sent.append((target, text)) or (True, "ok"))
+        rev = {"date": "2026-11-12", "patterns": [], "metrics": {},
+               "text": {"items": [{"title": "jobs checked", "pattern_ids": []}],
+                        "ai_updates": [{"company": "openai", "title": "codex 1.2", "plain": "zz-plain", "for_hivey": "zz-use"},
+                                       {"company": "google", "title": "gemini 3", "plain": "x", "for_hivey": "not relevant"}]}}
+        self.ev.write_json(self.ev.REVIEWS / "2026-11-12.json", rev)
+
+    def test_review_rules_keep_their_own_lines(self):
+        s = self.ev.REVIEW_SYSTEM
+        for rule in ("- agents_got_worse lists only the agents", "- releases are other companies' new versions",
+                     "- rejected_items are things the owner said no to", "- past_yes_votes lists every change"):
+            self.assertIn("\n" + rule, s)
+
+    def test_prompt_operations_keep_agent_labels_local(self):
+        ops = {"jobs_total": 2, "jobs_failing": [{"name": "j", "agent": "a1", "status": "error"}], "live_agents": 1,
+               "cost_usd": 1.0, "tokens": 5, "top_agents": [], "agent_costs": {"a1": 1.0, "a2": 2.0}}
+        out = self.ev.ops_for_prompt(ops)
+        self.assertNotIn("agent_costs", out)
+        self.assertEqual(out["jobs_failing"], [{"name": "j", "status": "error"}])
+        self.assertEqual(ops["jobs_failing"][0]["agent"], "a1")   # the local copy keeps it for the table
+
+    def test_only_worse_agents_go_to_the_review_prompt(self):
+        rows = [{"agent": f"a{i}", "worse": i % 3 == 0} for i in range(60)]
+        out = self.ev.worse_for_prompt(rows)
+        self.assertEqual(len(out), 10)
+        self.assertTrue(all(r["worse"] for r in out))
+        self.assertEqual(self.ev.worse_for_prompt([{"agent": "x", "worse": False}]), [])
+
+    def test_claude_code_releases_are_watched(self):
+        self.assertEqual(self.ev.DEFAULTS["release_repos"]["anthropic"], "anthropics/claude-code")
+
+    def test_a_name_that_looks_like_a_key_is_skipped(self):
+        fake_key = "sk-" + "abcdefghijklmnopqrstuvwx"
+        rows = self.ev.agent_health([{"agent": fake_key}, {"agent": "ceo"}], [], {"agent_costs": {fake_key: 1.0}})
+        self.assertEqual([r["agent"] for r in rows], ["ceo"])
+
+    def test_operations_drops_key_shaped_agent_names(self):
+        ev = self.ev
+        fake_key = "sk-" + "abcdefghijklmnopqrstuvwx"
+        ev.agent_map_snapshot = lambda refresh=False: {
+            "jobs": [{"name": "j", "agent": fake_key, "status": "error", "tail": ["Error: x"], "log": "a"}],
+            "usage": {"agents": [{"agent": fake_key, "cost_usd": 1}, {"agent": "ceo", "cost_usd": 2}]}}
+        ev.live_claude = lambda: {"total": 0, "duplicates": [], "folders": []}
+        ops = ev.operations()
+        self.assertEqual(ops["agent_costs"], {"ceo": 2.0})
+        self.assertFalse(fake_key in json.dumps(ops["top_agents"]))
+        self.assertFalse(fake_key in json.dumps(ops["jobs_failing"]))
+
+    def test_every_agent_gets_a_row(self):
+        kept = [{"agent": f"agent-{i}"} for i in range(40)]
+        self.assertEqual(len(self.ev.agent_health(kept, [], {})), 40)
+
+    def test_each_agent_gets_its_own_row_and_worse_ones_come_first(self):
+        ev = self.ev
+        kept = [{"agent": "spaceman"}] * 3 + [{"agent": "ceo"}] + [{"agent": "bad name; rm"}]
+        facts = [{"event": "SessionEnd", "agent": "spaceman"}] * 2 + [{"event": "SessionEnd", "agent": "ceo"}] * 4
+        ops = {"jobs_failing": [{"name": "night", "agent": "ceo"}], "agent_costs": {"spaceman": 1.5, "ceo": 3.25}}
+        before = [{"agent": "spaceman", "failures_per_100": 50.0}, {"agent": "ceo", "failures_per_100": 50.0}]
+        rows = ev.agent_health(kept, facts, ops, before)
+        by = {r["agent"]: r for r in rows}
+        self.assertEqual(set(by), {"spaceman", "ceo"})
+        self.assertEqual((by["spaceman"]["failures"], by["spaceman"]["sessions"], by["spaceman"]["failures_per_100"]), (3, 2, 150.0))
+        self.assertTrue(by["spaceman"]["worse"])
+        self.assertFalse(by["ceo"]["worse"])   # its rate fell (25 < 50)
+        self.assertEqual((by["ceo"]["jobs_failing"], by["ceo"]["cost_usd"]), (1, 3.25))
+        self.assertEqual(rows[0]["agent"], "spaceman")
+
+    def test_a_whole_review_saves_agent_health(self):
+        ev = self.ev
+        ev.operations = lambda refresh=False: {"generated": None, "jobs_total": 1, "jobs_failing": [], "live_agents": 1,
+                                               "cost_usd": 1.0, "tokens": 0, "top_agents": [], "agent_costs": {"ceo": 1.0},
+                                               "daily_cost": {}, "unlogged_spend": [],
+                                               "claude": {"total": 1, "duplicates": [], "folders": []}}
+        ev.ai_sources = lambda since: {"anthropic": None, "proposals": None, "releases": [], "errors": []}
+        ev.insights = lambda since, refresh=False: {"errors": [], "report": None, "report_date": "", "refreshed": False,
+                                                    "sessions": 0, "outcomes": {}, "satisfaction": {}, "friction": {},
+                                                    "friction_details": []}
+        ev.token_savers = lambda: []
+        ev.user_prompts = lambda since: []
+        ev.jev_open = lambda: (None, (lambda: None), "off")
+        ev.review(no_llm=True, model=None, notify=False, days=7)
+        saved = ev.read_json(sorted(ev.REVIEWS.glob("*.json"))[-1], {})
+        self.assertEqual([r["agent"] for r in saved["agent_health"]], ["ceo"])
+
+    def test_last_week_rows_come_from_the_previous_review(self):
+        ev = self.ev
+        ev.write_json(ev.REVIEWS / "2026-11-05.json", {"agent_health": [{"agent": "ceo", "failures_per_100": 7}]})
+        self.assertEqual(ev.last_agent_health("2026-11-12"), [{"agent": "ceo", "failures_per_100": 7}])
+        self.assertEqual(ev.last_agent_health("2026-11-05"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
