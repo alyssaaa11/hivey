@@ -41,10 +41,13 @@ const DETAILS_ONLY = new URLSearchParams(location.search).get('details') || '';
 // agent's chat, "window" its own window (both only inside the app; in a browser they dock)
 let detailsMode = 'overlay';
 if (EMBED) document.documentElement.classList.add('embed');
-{ const v = new URLSearchParams(location.search).get('view'); if (VIEWS.includes(v)) ui.view = v; if (v) history.replaceState(null, '', location.pathname); }  // ?view=jobs from the menu or a jobs page
+// ?view=jobs from the menu or a jobs page; only view leaves the address (embed=1 stays, so a reload after a page
+// update or ⌘R keeps the hivey app's look without this page's own header)
+{ const q = new URLSearchParams(location.search), v = q.get('view'); if (VIEWS.includes(v)) ui.view = v;
+  if (v) { q.delete('view'); history.replaceState(null, '', location.pathname + (q.size ? '?' + q : '')); } }
 ui.filter = null;  // a status filter lasts until reload: a reload always shows every agent
 if (ui.toon === undefined) ui.toon = false;
-const save = () => localStorage.setItem('hv-fleet-ship', JSON.stringify({ view: ui.view, roomTab: ui.roomTab, voice: ui.voice, toon: ui.toon, music: ui.music, ships: ui.ships, spots: ui.spots, hvSession: ui.hvSession, pinnedSessions: ui.pinnedSessions, taskTab: ui.taskTab, roomTheme: ui.roomTheme, tasksTheme: ui.tasksTheme, pageThemes: ui.pageThemes, space: ui.space, track: ui.track }));
+const save = () => localStorage.setItem('hv-fleet-ship', JSON.stringify({ view: ui.view, roomTab: ui.roomTab, voice: ui.voice, toon: ui.toon, music: ui.music, ships: ui.ships, spots: ui.spots, hvSession: ui.hvSession, pinnedSessions: ui.pinnedSessions, sessionLabels: ui.sessionLabels, taskTab: ui.taskTab, roomTheme: ui.roomTheme, tasksTheme: ui.tasksTheme, pageThemes: ui.pageThemes, space: ui.space, track: ui.track }));
 // ship positions also live on the fleet server, so every browser opens the fleet where you left it
 const saveSpots = () => { save(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ spots: ui.spots || {} }) }).catch(() => {}); };
 const saveShips = () => { save(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ships: ui.ships || {} }) }).catch(() => {}); };
@@ -754,7 +757,7 @@ function renderRoom() {
           ${roomStage(pick, tasksMode ? taskOf.get(pick?.id) || 'tasks' : null)}<div class="pedestal"><i></i><i></i><i></i><i></i></div></div>
         <div class="wall right" data-wall="right">${right.map(cluster).join('')}</div>
       </div>
-      ${here.length ? '' : `<div class="nobody">${tasksMode ? `No ${{ active: 'active', scheduled: 'scheduled', off: 'stopped' }[ui.taskTab]} tasks${ui.hvSession ? ' in session ' + esc(ui.hvSession) : ''}` : `${ui.roomTab === 'off' ? 'No agent is off' : 'No active agents'}${ui.hvSession ? ' in session ' + esc(ui.hvSession) : ''}`}</div>`}
+      ${here.length ? '' : `<div class="nobody">${tasksMode ? `No ${{ active: 'active', scheduled: 'scheduled', off: 'stopped' }[ui.taskTab]} tasks${ui.hvSession ? ' in session ' + esc(sessLabel(ui.hvSession)) : ''}` : `${ui.roomTab === 'off' ? 'No agent is off' : 'No active agents'}${ui.hvSession ? ' in session ' + esc(sessLabel(ui.hvSession)) : ''}`}</div>`}
       <div class="rhint">${tasksMode ? 'click a task to see it in the middle · double-click to open its agent in hivey · drag' : 'drag a card to pin it on a wall · drag'} elsewhere to look around · wheel to move closer · double-click the floor to reset · ⌘← ⌘→ next card · ⌘R refreshes</div>
     </div>`;
   if (pick && roomShown !== pick.id) sayIt(pick);
@@ -1604,7 +1607,10 @@ function renderAll() {
 // ---------------------------------------------------------------- the session picker (Agents, Tasks, Board, List)
 // One dropdown: every hivey session with how many of its agents are active; picking one shows only its agents.
 // "＋ New session…" asks for a name and starts it (a terminal opens on it).
-let newSessOpen = false;
+let sessEdit = null;  // the name box: { mode: 'new' } or { mode: 'rename', name }
+// a session's name on these pages: the one you gave it (✎ Rename, kept on the fleet server), else hivey's own
+const sessLabel = name => ui.sessionLabels?.[name] || name;
+const saveLabels = () => { save(); renderAll(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_labels: ui.sessionLabels || {} }) }).catch(() => {}); };
 // pinned sessions (★ in the picker) show as their own buttons beside it; kept on the fleet server for every window
 const savePins = () => { save(); renderAll(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pinned_sessions: ui.pinnedSessions || [] }) }).catch(() => {}); };
 const sessList = () => data.sessions?.length ? data.sessions : [{ name: 'default', running: true, default: true }];
@@ -1612,15 +1618,15 @@ function sessPicker() {
   const list = sessList();
   if (ui.hvSession && !list.some(s => s.name === ui.hvSession)) ui.hvSession = '';
   const pins = (ui.pinnedSessions || []).filter(p => list.some(s => s.name === p));
-  if (newSessOpen) return `<span class="newsess"><input maxlength="40" placeholder="New session name" spellcheck="false"><button data-mk>Create</button><button data-cancel>×</button></span>`;
+  if (sessEdit) return `<span class="newsess"><input maxlength="40" placeholder="${sessEdit.mode === 'new' ? 'New session name' : 'Name shown for ' + esc(sessEdit.name)}" value="${sessEdit.mode === 'rename' ? esc(sessLabel(sessEdit.name)) : ''}" spellcheck="false"><button data-mk>${sessEdit.mode === 'new' ? 'Create' : 'Rename'}</button><button data-cancel>×</button></span>`;
   const n = name => agents.filter(a => (name === null || sessOf(a) === name) && roomOf(a) === 'active').length;
   const pinBtns = pins.map(p => { const s = list.find(x => x.name === p);
-    return `<button data-sesspin="${esc(p)}" class="sesspin${ui.hvSession === p ? ' on' : ''}${s.running ? '' : ' stopped'}" title="Show only session ${esc(p)}'s agents">${esc(p)} <b>${s.running ? n(p) : '–'}</b></button>`; }).join('');
+    return `<button data-sesspin="${esc(p)}" class="sesspin${ui.hvSession === p ? ' on' : ''}${s.running ? '' : ' stopped'}" title="Show only session ${esc(sessLabel(p))}'s agents">${esc(sessLabel(p))} <b>${s.running ? n(p) : '–'}</b></button>`; }).join('');
   const cur = ui.hvSession, pinned = pins.includes(cur);
   return `${pinBtns}<select data-sesspick class="vt rtheme" title="Which hivey session's agents to show">
     <option value="">All sessions · ${n(null)}</option>
-    ${list.map(s => `<option value="${esc(s.name)}"${ui.hvSession === s.name ? ' selected' : ''}>${esc(s.name)} · ${s.running ? n(s.name) : 'stopped'}</option>`).join('')}
-    ${cur ? `<option value="+pin">${pinned ? `☆ Unpin ${esc(cur)}` : `★ Pin ${esc(cur)} on top`}</option>` : ''}
+    ${list.map(s => `<option value="${esc(s.name)}" ${ui.hvSession === s.name ? ' selected' : ''}>${esc(sessLabel(s.name))} · ${s.running ? n(s.name) : 'stopped'}</option>`).join('')}
+    ${cur ? `<option value="+pin">${pinned ? `☆ Unpin ${esc(sessLabel(cur))}` : `★ Pin ${esc(sessLabel(cur))} on top`}</option><option value="+rename">✎ Rename ${esc(sessLabel(cur))}…</option>` : ''}
     <option value="+new">＋ New session…</option></select>`;
 }
 function wireSess(box, redraw) {
@@ -1631,15 +1637,25 @@ function wireSess(box, redraw) {
       ui.pinnedSessions = p.includes(c) ? p.filter(x => x !== c) : [...p, c];
       return savePins();
     }
-    if (sel.value === '+new') { newSessOpen = true; redraw(); box.querySelector('.newsess input')?.focus(); return; }
+    if (sel.value === '+new' || sel.value === '+rename') {
+      sessEdit = sel.value === '+new' ? { mode: 'new' } : { mode: 'rename', name: ui.hvSession };
+      redraw(); const i = box.querySelector('.newsess input'); i?.focus(); i?.select(); return;
+    }
     ui.hvSession = sel.value; roomPick = null; save(); renderAll();
   };
   box.querySelectorAll('[data-sesspin]').forEach(b => b.onclick = () => {
     ui.hvSession = ui.hvSession === b.dataset.sesspin ? '' : b.dataset.sesspin; roomPick = null; save(); renderAll(); });
   const inp = box.querySelector('.newsess input');
   if (!inp) return;
-  const cancel = () => { newSessOpen = false; redraw(); };
+  const cancel = () => { sessEdit = null; redraw(); };
   const make = async () => {
+    if (sessEdit?.mode === 'rename') {
+      const label = inp.value.trim().replace(/\s+/g, ' ').slice(0, 40), name = sessEdit.name;
+      ui.sessionLabels = { ...(ui.sessionLabels || {}) };
+      if (!label || label === name) delete ui.sessionLabels[name]; else ui.sessionLabels[name] = label;
+      sessEdit = null; saveLabels();
+      return toast(label && label !== name ? `Session ${name} now shows as ${label}` : `Session ${name} shows its own name again`);
+    }
     const name = inp.value.trim().toLowerCase().replace(/\s+/g, '-');
     if (!/^[\w.-]{1,40}$/.test(name)) return toast('Use letters, numbers, - or _ for the name');
     if (sessList().some(s => s.name === name)) return toast(`Session ${name} already exists`);
@@ -2177,6 +2193,10 @@ post('/hv-fleet-refresh', { load: true }).then(j => {
   if (setCustomBackgrounds(j.custom_backgrounds) && data) { showPageBg(); if (roomish()) renderRoom(); }
   if (j.page_themes && JSON.stringify(j.page_themes) !== JSON.stringify(ui.pageThemes || {})) { ui.pageThemes = j.page_themes; save(); showPageBg(); }
   if (j.tasks_theme && j.tasks_theme !== ui.tasksTheme) { ui.tasksTheme = j.tasks_theme; save(); if (data && roomish()) renderRoom(); }
+  if (j.session_labels && typeof j.session_labels === 'object' && JSON.stringify(j.session_labels) !== JSON.stringify(ui.sessionLabels || {})) {
+    if (Object.keys(j.session_labels).length || !Object.keys(ui.sessionLabels || {}).length) { ui.sessionLabels = j.session_labels; save(); if (data) renderAll(); }
+    else saveLabels();  // first time: hand this browser's names to the server
+  }
   if (Array.isArray(j.pinned_sessions) && JSON.stringify(j.pinned_sessions) !== JSON.stringify(ui.pinnedSessions || [])) {
     if (j.pinned_sessions.length || !(ui.pinnedSessions || []).length) { ui.pinnedSessions = j.pinned_sessions; save(); if (data) renderAll(); }
     else savePins();  // first time: hand this browser's pins to the server

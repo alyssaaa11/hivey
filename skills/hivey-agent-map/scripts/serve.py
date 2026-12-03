@@ -139,6 +139,15 @@ def has_default_token() -> bool:
     return bool(dashboards.default_token())
 
 
+def clean_labels(labels: object) -> dict:
+    """Session name → the name shown for it: valid session names, short one-line labels, at most 50."""
+    out = {}
+    for k, v in (labels.items() if isinstance(labels, dict) else []):
+        if isinstance(k, str) and SESSION_NAME.match(k) and isinstance(v, str) and v.strip():
+            out[k] = " ".join(v.split())[:40]
+    return dict(list(out.items())[:50])
+
+
 def clean_pinned(names: object) -> list:
     """The pinned session names: valid session names, no repeats, at most 12."""
     out = []
@@ -548,11 +557,36 @@ def open_session_terminal(session: str | None) -> bool:
     return open_in_terminal(f"{cmd}; exit", profile_args(session or "default"), f"session-{session or 'default'}")
 
 
+def agent_attach_tty(session: str | None, pane: str) -> str:
+    """The tty of a terminal already showing this agent (`hivey [--session S] agent attach <pane>`), or ""."""
+    want = "" if not session or session == "default" else session
+    try:
+        out = subprocess.run(["ps", "-axo", "tty=,command="], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    for line in out.splitlines():
+        f = line.split(None, 1)
+        if len(f) < 2 or f[0] in ("??", "-"):
+            continue
+        args = f[1].split()
+        if not args or os.path.basename(args[0]) != "hivey" or "agent" not in args or "attach" not in args:
+            continue
+        i = args.index("attach")
+        has = args[args.index("--session") + 1] if "--session" in args and args.index("--session") + 1 < len(args) else ""
+        if i + 1 < len(args) and args[i + 1] == pane and has == want:
+            return "/dev/" + f[0]
+    return ""
+
+
 def open_agent_terminal(exe: str, session: str | None, pane: str, name: str = "") -> bool:
-    """A new terminal window with just this agent's terminal (`hivey agent attach`), not the whole hivey
-    workspace; --takeover: a window opened for it before gives it up. Closing the window leaves the agent running."""
+    """A terminal window with just this agent's terminal (`hivey agent attach`), not the whole hivey workspace.
+    A window already showing it comes to the front instead: a second one would take it over (--takeover) and
+    leave the first saying "terminal attach taken over". Closing the window leaves the agent running."""
     if not PANE.match(pane) or (session and not SESSION_NAME.match(session)):
         return False
+    tty = agent_attach_tty(session, pane)
+    if tty and raise_tty(tty):
+        return True
     where = "" if not session or session == "default" else f" --session {shlex.quote(session)}"
     cmd = f"{shlex.quote(exe)}{where} agent attach {shlex.quote(pane)} --takeover; exit"  # not exec: see open_session_terminal
     return open_in_terminal(cmd, profile_args(name or pane), f"agent-{session or 'default'}-{pane}")
@@ -1287,6 +1321,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     cur["ships"] = clean_ships(req["ships"])
                 if "spots" in req:  # where you pinned each card on the room's walls
                     cur["spots"] = clean_spots(req["spots"])
+                if "session_labels" in req:  # the names you gave hivey sessions on the fleet pages (✎ Rename)
+                    cur["session_labels"] = clean_labels(req["session_labels"])
                 if "pinned_sessions" in req:  # the hivey sessions pinned as buttons beside the session picker
                     cur["pinned_sessions"] = clean_pinned(req["pinned_sessions"])
                 if "room_theme" in req:  # the fleet room's backdrop
@@ -1357,7 +1393,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     threading.Thread(target=profile_terminals, daemon=True).start()
                 return self.answer(200, json.dumps({"ok": True, "every": fleet_every(), "space": cur.get("space"), "track": cur.get("track"),
                                                     "ships": cur.get("ships", {}),
-                                                    "spots": clean_spots(cur.get("spots")), "pinned_sessions": clean_pinned(cur.get("pinned_sessions")),
+                                                    "spots": clean_spots(cur.get("spots")), "pinned_sessions": clean_pinned(cur.get("pinned_sessions")), "session_labels": clean_labels(cur.get("session_labels")),
                                                     "room_theme": cur.get("room_theme"),
                                                     "tasks_theme": cur.get("tasks_theme"),
                                                     "page_themes": cur.get("page_themes") or {},
@@ -1378,7 +1414,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.answer(200, json.dumps({"ok": True, "started": True, "every": every,
                                                 "space": fleet_settings().get("space"), "track": fleet_settings().get("track"),
                                                 "ships": clean_ships(fleet_settings().get("ships")),
-                                                "spots": clean_spots(fleet_settings().get("spots")), "pinned_sessions": clean_pinned(fleet_settings().get("pinned_sessions")),
+                                                "spots": clean_spots(fleet_settings().get("spots")), "pinned_sessions": clean_pinned(fleet_settings().get("pinned_sessions")), "session_labels": clean_labels(fleet_settings().get("session_labels")),
                                                 "room_theme": fleet_settings().get("room_theme"),
                                                 "tasks_theme": fleet_settings().get("tasks_theme"),
                                                 "page_themes": fleet_settings().get("page_themes") or {},
