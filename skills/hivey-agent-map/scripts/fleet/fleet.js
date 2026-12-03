@@ -49,6 +49,7 @@ ui.filter = null;  // a status filter lasts until reload: a reload always shows 
 if (ui.toon === undefined) ui.toon = false;
 const save = () => localStorage.setItem('hv-fleet-ship', JSON.stringify({ view: ui.view, roomTab: ui.roomTab, voice: ui.voice, toon: ui.toon, music: ui.music, ships: ui.ships, spots: ui.spots, hvSession: ui.hvSession, pinnedSessions: ui.pinnedSessions, sessionLabels: ui.sessionLabels, taskTab: ui.taskTab, roomTheme: ui.roomTheme, tasksTheme: ui.tasksTheme, pageThemes: ui.pageThemes, space: ui.space, track: ui.track }));
 // ship positions also live on the fleet server, so every browser opens the fleet where you left it
+const saveWalls = () => { save(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ walls: ui.walls || {}, wall_names: ui.wallNames || {} }) }).catch(() => {}); };
 const saveSpots = () => { save(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ spots: ui.spots || {} }) }).catch(() => {}); };
 const saveShips = () => { save(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ships: ui.ships || {} }) }).catch(() => {}); };
 
@@ -591,6 +592,7 @@ function roomStage(a, task = null) {
       ${jobRows(a)}
       <div class="ctx">🧠 <span class="bar"><i style="width:${Math.min(100, a.context_pct)}%;background:${ctxColor(a.context_pct)}"></i></span>
         ${a.context ? `${a.context_pct}% of ${ktok(a.window)}` : 'no session log'} ${adviceBadge(a)}</div>
+      ${wallPick(a)}
       ${t === 'needs' && !a.asleep ? `<div class="decide">
         <button data-say="approve" title="${a.status === 'blocked' ? 'Press Enter on its question (its first option, Yes)' : 'Answer “Yes, go ahead.”'}">✅ Approve</button>
         <button data-say="deny" title="${a.status === 'blocked' ? 'Press Esc on its question (No)' : 'Answer “No, don’t do that.”'}">✋ Deny</button>
@@ -601,6 +603,13 @@ function roomStage(a, task = null) {
         ${a.superapp ? '' : `<button data-term title="Its terminal: only this agent in a new window, or hivey on it (choose per agent in the hivey app's Settings)">🖥️ Terminal</button>`}
         <button data-voice title="Hear what it wants (local Kokoro voice)">🔊 Say it</button></div>
     </div></div>`;
+}
+// which wall the agent in the middle goes on: by its task (Auto), or the one you pick (kept per agent)
+function wallPick(a) {
+  const cur = ui.walls?.[baseName(a)] || 'auto';
+  const auto = a.summary?.work === 'coding' ? wallName('left') : wallName('right');
+  const b = (w, label, tip) => `<button data-wallset="${w}" class="${cur === w ? 'on' : ''}" title="${esc(tip)}">${label}</button>`;
+  return `<div class="wallpick"><span>Wall</span>${b('auto', `✨ Auto · ${esc(auto)}`, 'Follow what its current task is about')}${b('left', `💻 ${esc(wallName('left'))}`, 'Always on the left wall')}${b('right', `🔬 ${esc(wallName('right'))}`, 'Always on the right wall')}</div>`;
 }
 // ---- talking to the agent in the middle: approve/deny, the chat console, its voice
 async function fleetCall(a, action, extra = {}) {
@@ -727,10 +736,12 @@ function setRoomTheme(id) {
 }
 // a wall's title strip, inside its glass at the top: a glowing icon badge, the name, the count, a scan line
 // (on the left wall it starts at the edge nearest the middle, so it stays in view)
-const wallHead = (icon, name, n, tip) =>
-  `<div class="whead" title="${tip}"><span class="wico">${icon}</span><span class="wname">${name}</span><span class="wcnt">${n}</span><span class="wline"></span></div>`;
+const WALL_NAMES = { left: 'Coding', right: 'Research & other' };
+const wallName = w => ui.wallNames?.[w] || WALL_NAMES[w];
+const wallHead = (w, icon, n, tip) =>
+  `<div class="whead" title="${tip} · double-click the name to rename this wall"><span class="wico">${icon}</span><span class="wname" data-wname="${w}">${esc(wallName(w))}</span><span class="wcnt">${n}</span><span class="wline"></span></div>`;
 function renderRoom() {
-  if (document.activeElement?.matches?.('#room [data-goal], #room .newsess input')) return;  // you are typing an Auto Mode goal
+  if (document.activeElement?.matches?.('#room [data-goal], #room .newsess input, #room .wname-edit')) return;  // you are typing an Auto Mode goal
   const tasksMode = ui.view === 'tasks';  // 📋 Tasks: the same room, one card per task you started
   const list = agents.filter(visible), allTasks = tasksMode ? myTasks() : [], tasks = allTasks.filter(t => t.group === ui.taskTab);
   const taskOf = new Map(tasks.map(t => [t.a.id, t]));
@@ -739,13 +750,14 @@ function renderRoom() {
   const here = tasksMode ? tasks.map(t => t.a) : list.filter(a => roomOf(a) === ui.roomTab).sort((x, y) => order[tone(x)] - order[tone(y)] || x.name.localeCompare(y.name));
   if (roomPick && !here.some(a => a.id === roomPick)) roomPick = null;
   // whole groups go to a wall by what their task is about: 💻 coding on the left, 🔬 research and
-  // everything else on the right (the fleet's summary says, fleet.py work_of); a card you dragged to a
-  // wall stays there
+  // everything else on the right (the fleet's summary says, fleet.py work_of); the wall you pick on its
+  // card in the middle, or drag it to, wins
   const left = [], right = [];
   const groups = tasksMode ? here.map(a => [a]) : roomGroups(here), spotOf = g => !tasksMode && ui.spots?.[baseName(g[0])];
   const cluster = tasksMode ? g => taskTile(taskOf.get(g[0].id)) : roomCluster;
   const coding = g => g.some(a => a.summary?.work === 'coding');
-  groups.forEach(g => ((spotOf(g) ? spotOf(g).w === 'left' : coding(g)) ? left : right).push(g));
+  const chosen = g => ui.walls?.[baseName(g[0])];  // the wall you picked on its card (💻 / 🔬)
+  groups.forEach(g => ((chosen(g) ? chosen(g) === 'left' : spotOf(g) ? spotOf(g).w === 'left' : coding(g)) ? left : right).push(g));
   const nOf = list => list.reduce((n, g) => n + g.length, 0);
   const pick = here.find(a => a.id === roomPick);
   const room = $('#room');
@@ -758,10 +770,10 @@ function renderRoom() {
       ${roomTheme()[0] !== 'grid' ? `<div class="backdrop" style="background-image:url('${bgUrl(roomTheme()[0])}')"></div>` : ''}
       <div class="shell"><div class="ceiling"></div><div class="backwall"></div><div class="floor"></div></div>
       <div class="rig">
-        <div class="wall left" data-wall="left">${wallHead('💻', 'Coding', nOf(left), 'Agents whose current task is about code: writing, fixing, building, deploying')}${left.map(cluster).join('')}</div>
+        <div class="wall left" data-wall="left">${wallHead('left', '💻', nOf(left), 'Agents whose current task is about code: writing, fixing, building, deploying (or that you put here)')}${left.map(cluster).join('')}</div>
         <div class="center${pick ? ' ' + tone(pick) : ''}"><div class="beam"></div><div class="parts">${PARTS}</div>
           ${roomStage(pick, tasksMode ? taskOf.get(pick?.id) || 'tasks' : null)}<div class="pedestal"><i></i><i></i><i></i><i></i></div></div>
-        <div class="wall right" data-wall="right">${wallHead('🔬', 'Research &amp; other', nOf(right), 'Agents on research, writing, analysis and everything else')}${right.map(cluster).join('')}</div>
+        <div class="wall right" data-wall="right">${wallHead('right', '🔬', nOf(right), 'Agents on research, writing, analysis and everything else (or that you put here)')}${right.map(cluster).join('')}</div>
       </div>
       ${here.length ? '' : `<div class="nobody">${tasksMode ? `No ${{ active: 'active', scheduled: 'scheduled', off: 'stopped' }[ui.taskTab]} tasks${ui.hvSession ? ' in session ' + esc(sessLabel(ui.hvSession)) : ''}` : `${ui.roomTab === 'off' ? 'No agent is off' : 'No active agents'}${ui.hvSession ? ' in session ' + esc(sessLabel(ui.hvSession)) : ''}`}</div>`}
       <div class="rhint">${tasksMode ? 'click a task to see it in the middle · double-click to open its agent in hivey · drag' : 'drag a card to the other wall to keep it there · drag'} elsewhere to look around · wheel to move closer · double-click the floor to reset · ⌘← ⌘→ next card · ⌘R refreshes</div>
@@ -820,6 +832,27 @@ function renderRoom() {
   };
   room.querySelector('[data-theme]').onchange = e => setRoomTheme(e.target.value);
   room.querySelector('[data-unpin]')?.addEventListener('click', () => { ui.spots = {}; saveSpots(); renderRoom(); });
+  room.querySelectorAll('[data-wname]').forEach(el => el.addEventListener('dblclick', e => {
+    e.stopPropagation();
+    const w = el.dataset.wname, box = document.createElement('input');
+    box.className = 'wname-edit'; box.value = wallName(w); box.maxLength = 30; box.spellcheck = false;
+    let done = false;
+    const finish = keep => {
+      if (done) return; done = true;
+      if (keep) {
+        const v = box.value.trim().replace(/\s+/g, ' ');
+        ui.wallNames = { ...(ui.wallNames || {}) };
+        if (!v || v === WALL_NAMES[w]) delete ui.wallNames[w]; else ui.wallNames[w] = v;  // empty: back to the default
+        saveWalls();
+      }
+      box.remove();  // first: renderRoom waits while a name box has the focus
+      renderRoom();
+    };
+    box.addEventListener('keydown', k => { k.stopPropagation(); if (k.key === 'Enter') finish(true); if (k.key === 'Escape') finish(false); });
+    box.addEventListener('blur', () => finish(true));
+    ['mousedown', 'click', 'dblclick'].forEach(t => box.addEventListener(t, x => x.stopPropagation()));
+    el.replaceWith(box); box.focus(); box.select();
+  }));
   room.querySelectorAll('[data-group]').forEach(el => el.addEventListener('pointerdown', e => cardDrag(e, el)));
   room.querySelector('[data-voicetoggle]').onclick = () => { ui.voice = !ui.voice; if (!ui.voice) voice?.pause(); save(); renderRoom(); };
   wireSess(room.querySelector('.rtabs'), renderRoom);
@@ -851,6 +884,14 @@ function wireRoomStage(el) {
     if (e.target.closest('button[data-chat]')) return openChat(a);
     if (e.target.closest('button[data-term]')) return act(a, 'terminal');
     if (e.target.closest('button[data-voice]')) return sayIt(a, true);
+    const ws = e.target.closest('button[data-wallset]');
+    if (ws) {
+      const k = baseName(a), w = ws.dataset.wallset;
+      ui.walls = { ...(ui.walls || {}) };
+      if (w === 'auto') delete ui.walls[k]; else ui.walls[k] = w;
+      if (ui.spots?.[k]) { ui.spots = { ...ui.spots }; delete ui.spots[k]; saveSpots(); }  // a dragged spot on the old wall goes
+      saveWalls(); return renderRoom();
+    }
     if (e.target.closest('[data-auto-open]')) { autoOpen = a.id; autoGoal = ''; return renderRoom(); }
     if (e.target.closest('[data-auto-cancel]')) { autoOpen = null; return renderRoom(); }
     const hb = e.target.closest('button[data-hrs]');
@@ -2235,6 +2276,12 @@ post('/hv-fleet-refresh', { load: true }).then(j => {
   if (Array.isArray(j.pinned_sessions) && JSON.stringify(j.pinned_sessions) !== JSON.stringify(ui.pinnedSessions || [])) {
     if (j.pinned_sessions.length || !(ui.pinnedSessions || []).length) { ui.pinnedSessions = j.pinned_sessions; save(); if (data) renderAll(); }
     else savePins();  // first time: hand this browser's pins to the server
+  }
+  for (const [key, field] of [['walls', 'walls'], ['wall_names', 'wallNames']]) {  // wall choices and names from another browser
+    if (j[key] && typeof j[key] === 'object' && JSON.stringify(j[key]) !== JSON.stringify(ui[field] || {})) {
+      if (Object.keys(j[key]).length || !Object.keys(ui[field] || {}).length) { ui[field] = j[key]; save(); if (data && roomish()) renderRoom(); }
+      else saveWalls();  // first time: hand this browser's choices to the server
+    }
   }
   if (j.spots && JSON.stringify(j.spots) !== JSON.stringify(ui.spots || {})) {  // cards pinned in another browser
     if (Object.keys(j.spots).length || !Object.keys(ui.spots || {}).length) { ui.spots = j.spots; save(); if (data && roomish()) renderRoom(); }
