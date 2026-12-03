@@ -568,5 +568,88 @@ class ErrorLineTests(Base):
         self.assertEqual(self.ev.error_line("ls: x: No such file or directory"), "ls: x: No such file or directory")
 
 
+
+class FairGradingTests(Base):
+    """Errors from before a fix went live never count against it; a real drop that misses its target is 'partial'."""
+
+    def write_facts(self, rows):
+        ev = self.ev
+        for r in rows:
+            with open(ev.FACTS / f"{r['ts'][:10]}.jsonl", "a") as fh:
+                fh.write(json.dumps(r) + "\n")
+
+    def failure(self, session, ts):
+        return {"event": "PostToolUseFailure", "session": session, "ts": ts, "tool": "Bash",
+                "command": "python3 x.py", "error": "ModuleNotFoundError: No module named 'PIL'"}
+
+    def start(self, session, ts):
+        return {"event": "SessionStart", "session": session, "ts": ts}
+
+    def test_fisher_drop_p(self):
+        self.assertLess(self.ev.fisher_drop_p(9, 168, 1, 282), 0.01)
+        self.assertGreater(self.ev.fisher_drop_p(1, 100, 1, 100), 0.5)
+        self.assertEqual(self.ev.fisher_drop_p(0, 10, 0, 10), 1.0)
+
+    def test_grade(self):
+        ev = self.ev
+        self.assertEqual(ev.grade({"expected": 3.0}, 1.8, 24.3, 0.009), "kept")
+        pr = {"expected": 0.0}
+        self.assertEqual(ev.grade(pr, 0.7, 8.3, 0.0008), "partial")
+        self.assertEqual(pr["progress"], 92)
+        self.assertEqual(ev.grade({"expected": 0.0}, 5.0, 8.3, 0.4), "failed")
+        self.assertEqual(ev.grade({"expected": 0.0}, 2.0, 5.0, None), "partial")   # job counts: any drop
+        self.assertEqual(ev.grade({"expected": 0.0}, 5.0, 5.0, None), "failed")
+
+    def test_since_go_live_ignores_errors_from_before_the_fix(self):
+        ev = self.ev
+        live = "2026-11-26T20:00:00+01:00"
+        rows = []
+        for i in range(10):     # 10 sessions the week before, half with the error
+            rows.append(self.start(f"b{i}", f"2026-11-2{2 + i % 4}T10:0{i}:00+01:00"))
+            if i % 2 == 0:
+                rows.append(self.failure(f"b{i}", f"2026-11-2{2 + i % 4}T10:3{i}:00+01:00"))
+        rows.append(self.start("old", "2026-11-26T19:00:00+01:00"))       # started before go-live ...
+        rows.append(self.failure("old", "2026-11-26T21:00:00+01:00"))        # ... so its later error is not counted
+        for i in range(10):     # 10 sessions after, none with the error
+            rows.append(self.start(f"a{i}", f"2026-11-2{7 + i % 3}T10:0{i}:00+01:00"))
+        self.write_facts(rows)
+        sig = ev.signature(self.failure("x", live))
+        fair = ev.since_go_live({"metric": "signature_rate", "signatures": [sig]}, live, "2026-11-30")
+        # "old" started before go-live, so it belongs to the before side even though its error came later
+        self.assertEqual((fair["sessions_before"], fair["sessions_after"]), (11, 10))
+        self.assertEqual(fair["after"], 0.0)
+        self.assertEqual(fair["before"], ev.per100(6, 11))
+        self.assertLess(fair["p"], 0.05)
+
+    def test_regrade_turns_failed_into_kept_when_counted_since_go_live(self):
+        ev = self.ev
+        live = "2026-11-26T20:00:00+01:00"
+        rows = []
+        for i in range(10):
+            rows.append(self.start(f"b{i}", f"2026-11-2{2 + i % 4}T10:0{i}:00+01:00"))
+            rows.append(self.failure(f"b{i}", f"2026-11-2{2 + i % 4}T10:3{i}:00+01:00"))
+            rows.append(self.start(f"a{i}", f"2026-11-2{7 + i % 3}T10:0{i}:00+01:00"))
+        self.write_facts(rows)
+        sig = ev.signature(self.failure("x", live))
+        decisions = {"2026-11-25": {"3": {"choice": "yes", "built": True, "built_at": live, "title": "uv",
+                     "prediction": {"metric": "signature_rate", "signatures": [sig], "current": 6.4, "expected": 0.0,
+                                    "deadline": "2026-12-02", "status": "failed", "value_at_check": 2.41}}}}
+        self.assertEqual(ev.evaluate_predictions(decisions, {}, "2026-12-03", True), [])   # no regrade: untouched
+        out = ev.evaluate_predictions(decisions, {}, "2026-12-03", True, regrade=True)
+        self.assertEqual(out[0]["status"], "kept")
+        self.assertEqual(decisions["2026-11-25"]["3"]["prediction"]["value_at_check"], 0.0)
+
+    def test_jobs_count_only_the_latest_run_and_skip_look_alikes(self):
+        ev = self.ev
+        snap = {"jobs": [
+            {"name": "agents-commit", "status": "ok", "log": "~/logs/a.log",
+             "tail": ["--- Sun Nov 29", "push failed, exit code 128", "--- Wed Dec 2", "done: pushed 29 commits"]},
+            {"name": "tests", "status": "ok", "log": "~/logs/t.log", "tail": ["ran 12 (0 failed)", "nothing to commit"]},
+            {"name": "upgrade", "status": "ok", "log": "~/logs/u.log", "tail": ["Failed updates:", "  - skylls sync"]},
+            {"name": "upgrade", "status": "?", "log": "~/logs/u.log", "tail": ["Failed updates:"]}]}
+        ev.agent_map_snapshot = lambda refresh: snap
+        failing = ev.operations(False)["jobs_failing"]
+        self.assertEqual([j["name"] for j in failing], ["upgrade"])
+
 if __name__ == "__main__":
     unittest.main()

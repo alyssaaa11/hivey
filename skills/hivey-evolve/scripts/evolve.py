@@ -40,6 +40,7 @@ import datetime as dt
 import fcntl
 import glob
 import hashlib
+import math
 import html
 import http.server
 import json
@@ -494,17 +495,31 @@ def agent_map_snapshot(refresh: bool) -> dict:
 
 
 JOB_ERR = re.compile(r"\b(error|fatal|failed|traceback|exception|payment required|denied|could not)\b", re.I)
+# Lines that only look like failures: "0 failed", "(0 failed)", "nothing to commit".
+JOB_OK_LINE = re.compile(r"\b0 (failed|errors?)\b|nothing to commit|no errors?\b", re.I)
+
+
+def latest_run(tail: list[str]) -> list[str]:
+    """Only the last run of a job counts: logs that mark each run with a '--- <date>' line are cut at the last
+    marker, so an error from an older run that has since worked again is not counted."""
+    marks = [i for i, line in enumerate(tail) if line.startswith("--- ")]
+    return tail[marks[-1]:] if marks else tail
 
 
 def operations(refresh: bool = False) -> dict:
     snap = agent_map_snapshot(refresh)
     jobs = snap.get("jobs") or []
     failing = []
+    seen_logs = set()
     for j in jobs:
-        tail = " ".join(j.get("tail") or [])[-1500:]
+        if j.get("log") and j["log"] in seen_logs:   # two schedules writing one log are one job
+            continue
+        seen_logs.add(j.get("log"))
+        run = [l for l in latest_run(j.get("tail") or []) if not JOB_OK_LINE.search(l)]
+        tail = " ".join(run)[-1500:]
         bad_status = str(j.get("status", "")).lower() not in ("ok", "running", "", "not loaded")
         if bad_status or JOB_ERR.search(tail):
-            last = next((l for l in reversed(j.get("tail") or []) if JOB_ERR.search(l)), (j.get("tail") or [""])[-1])
+            last = next((l for l in reversed(run) if JOB_ERR.search(l)), (run or j.get("tail") or [""])[-1])
             failing.append({"name": j.get("name"), "status": j.get("status"), "says_ok": str(j.get("status")).lower() == "ok",
                             "line": cut(redact(last), 200), "schedule": j.get("schedule")})
     usage = snap.get("usage") or {}
@@ -1451,25 +1466,86 @@ def make_prediction(item: dict, review: dict) -> dict | None:
             "status": "pending"}
 
 
-def evaluate_predictions(decisions: dict, metrics: dict, today: str, canary_ok: bool) -> list[dict]:
-    """Marks every due prediction kept or failed. A week with broken logging marks nothing kept."""
+def fisher_drop_p(hit_before: int, n_before: int, hit_after: int, n_after: int) -> float:
+    """One-sided Fisher test: the chance that the sessions with the error fall from hit_before/n_before to
+    hit_after/n_after or lower if the fix did nothing. Below 0.05 the drop is very unlikely to be luck."""
+    n, k = n_before + n_after, hit_before + hit_after
+    if not n_before or not n_after or not k:
+        return 1.0
+    total = math.comb(n, n_after)
+    return min(1.0, sum(math.comb(k, x) * math.comb(n - k, n_after - x)
+                        for x in range(max(0, n_after - (n - k)), hit_after + 1)) / total)
+
+
+def since_go_live(pr: dict, built_at: str | None, today: str) -> dict | None:
+    """A signature-rate fix measured fairly: the 7 days before it went live against the time since, counting only
+    sessions that started after it (rules and code load at session start). Errors from before the fix was built
+    happened because it wasn't built yet, so they never count against it."""
+    if pr.get("metric") != "signature_rate" or not built_at or not pr.get("signatures"):
+        return None
+    live = dt.datetime.fromisoformat(built_at)
+    end = dt.datetime.combine(dt.date.fromisoformat(today) + dt.timedelta(days=1), dt.time(), tzinfo=live.tzinfo)
+    facts = load_facts(live - dt.timedelta(days=9), end)
+    first: dict[str, dt.datetime] = {}
+    for f in facts:
+        s = f.get("session")
+        if s:
+            t = dt.datetime.fromisoformat(f["ts"])
+            first[s] = min(first.get(s, t), t)
+    sigs = set(pr["signatures"])
+    errs = [f for f in facts if f.get("event") == "PostToolUseFailure" and not noise_reason(f) and signature(f) in sigs]
+
+    def window(lo: dt.datetime, hi: dt.datetime) -> tuple[int, int, int]:
+        ss = {s for s, t in first.items() if lo <= t < hi}
+        mine = [f for f in errs if f.get("session") in ss]
+        return len(ss), len(mine), len({f["session"] for f in mine})
+
+    n1, e1, h1 = window(live - dt.timedelta(days=7), live)
+    n2, e2, h2 = window(live, end)
+    if not n1 or not n2:
+        return None
+    return {"before": per100(e1, n1), "after": per100(e2, n2), "sessions_before": n1, "sessions_after": n2,
+            "p": round(fisher_drop_p(h1, n1, h2, n2), 4), "since": built_at}
+
+
+def grade(pr: dict, value: float, before: float, p: float | None) -> str:
+    """kept: the target is reached. partial: a real drop that misses the target (significant, or for job counts
+    any drop); shown as how far of the way to the target it got. failed: no real drop."""
+    if value <= pr["expected"]:
+        return "kept"
+    if value < before and (p is None or p < 0.05):
+        pr["progress"] = round(100 * (before - value) / max(1e-9, before - pr["expected"]))
+        return "partial"
+    return "failed"
+
+
+def evaluate_predictions(decisions: dict, metrics: dict, today: str, canary_ok: bool, regrade: bool = False) -> list[dict]:
+    """Marks every due prediction kept, partial or failed. A week with broken logging marks nothing kept.
+    regrade=True grades already-checked built items again with the fair (since go-live) count."""
     out = []
     for date, items in decisions.items():
         for n, d in items.items():
             pr = d.get("prediction")
-            if d.get("choice") != "yes" or not pr or pr.get("status") not in ("pending", "unverified") or pr["deadline"] > today:
+            again = regrade and d.get("built") and pr and pr.get("status") in ("failed", "partial", "kept")
+            if d.get("choice") != "yes" or not pr or (pr.get("status") not in ("pending", "unverified") and not again) \
+                    or pr["deadline"] > today:
                 continue
-            value = metric_value(metrics, pr["metric"], pr.get("signatures"))
-            if value is None:
-                continue
-            if value <= pr["expected"]:
-                if not canary_ok:
-                    pr["status"] = "unverified"
-                    pr["note"] = "logging was broken this week, so the drop can't be trusted"
-                else:
-                    pr["status"] = "kept"
+            fair = since_go_live(pr, d.get("built_at"), today) if d.get("built") else None
+            if fair:
+                value, before, p = fair["after"], fair["before"], fair["p"]
+                pr["fair"] = fair
             else:
-                pr["status"] = "failed"
+                value = metric_value(metrics, pr["metric"], pr.get("signatures"))
+                if value is None:
+                    continue
+                before, p = pr["current"], None
+            pr.pop("progress", None)
+            status = grade(pr, value, before, p)
+            if status == "kept" and not canary_ok:
+                pr["status"] = "unverified"
+                pr["note"] = "logging was broken this week, so the drop can't be trusted"
+            else:
+                pr["status"] = status
             pr.update({"checked": today, "value_at_check": value})
             out.append({"review": date, "n": int(n), "title": d.get("title"), **pr})
     return out
@@ -1564,7 +1640,7 @@ def learning_summary() -> dict:
     for items in decisions.values():
         for d in items.values():
             pr = d.get("prediction") or {}
-            if pr.get("status") in ("kept", "failed"):
+            if pr.get("status") in ("kept", "partial", "failed"):
                 r = row(pr.get("checked", "")[:7])
                 r["tried"] += 1
                 r["kept"] += int(pr["status"] == "kept")
@@ -2516,6 +2592,8 @@ def main(argv: list[str]) -> int:
     sub.add_parser("canary")
     p = sub.add_parser("missed")
     p.add_argument("text", nargs="+")
+    p = sub.add_parser("regrade", help="grade built fixes again, counting only errors after each went live")
+    p.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("daily")
     p.add_argument("--notify", action="store_true")
     p = sub.add_parser("open")
@@ -2579,6 +2657,21 @@ def main(argv: list[str]) -> int:
         return 0 if rec.get("arrived") else 1
     if a.cmd == "missed":
         print(json.dumps(missed_add(" ".join(a.text))))
+        return 0
+    if a.cmd == "regrade":
+        decisions = read_json(DECISIONS, {})
+        today = dt.date.today().isoformat()
+        ops = operations(refresh=False)
+        jobs = {"jobs_failing": len(ops.get("jobs_failing") or []),
+                "jobs_silent_fail": sum(1 for j in ops.get("jobs_failing") or [] if j.get("says_ok"))}
+        preds = evaluate_predictions(decisions, jobs, today, canary_status(load_facts(
+            dt.datetime.now().astimezone() - dt.timedelta(days=7)))["state"] == "ok", regrade=True)
+        if not a.dry_run and preds:
+            write_json(DECISIONS, decisions)
+            record_outcomes(preds)
+            activity("predictions", "ok", "regrade: " + "; ".join(f"#{p['n']} from {p['review']}: {p['status']}" for p in preds))
+        print(json.dumps([{k: p.get(k) for k in ("review", "n", "title", "status", "progress", "value_at_check", "expected", "fair")}
+                          for p in preds], indent=1))
         return 0
     if a.cmd == "review":
         return review(a.no_llm, a.model, a.notify, a.days)
