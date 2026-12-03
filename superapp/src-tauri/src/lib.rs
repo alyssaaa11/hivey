@@ -911,8 +911,10 @@ fn menu_window(app: AppHandle, open: bool) -> Result<(), String> {
 #[tauri::command]
 async fn raise_main(app: AppHandle) -> Result<(), String> {
     let w = app.get_webview_window("main").ok_or("no main window")?;
+    // Only when the main window is not on screen already: hiding the app shows what is behind it (a
+    // terminal) for a moment, so a main window right beside the menu just gets the focus.
     #[cfg(target_os = "macos")]
-    if stage_manager_on() {
+    if stage_manager_on() && !main_on_screen(&app, &w).await {
         app.hide().map_err(|e| e.to_string())?;
         // AppKit finishes hiding after the call returns, sometimes well after: a show that lands before
         // the hide finished is undone and the app stays hidden (another app, e.g. Terminal, in front).
@@ -947,6 +949,33 @@ async fn raise_main(app: AppHandle) -> Result<(), String> {
         let _ = w.set_focus();
     }
     Ok(())
+}
+
+/// Whether the main window shows on screen now (part of it at least). A window Stage Manager keeps in
+/// another stage reports itself occluded. Read on the main thread, as AppKit wants.
+#[cfg(target_os = "macos")]
+async fn main_on_screen(app: &AppHandle, w: &tauri::WebviewWindow) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let win = w.clone();
+    let asked = app.run_on_main_thread(move || {
+        let on = win.ns_window().ok().filter(|p| !p.is_null()).map(|p| {
+            // SAFETY: tauri hands back this window's live NSWindow pointer, read here on the main thread.
+            let ns = unsafe { &*(p as *const objc2_app_kit::NSWindow) };
+            ns.isVisible() && ns.occlusionState().contains(objc2_app_kit::NSWindowOcclusionState::Visible)
+        });
+        let _ = tx.send(on.unwrap_or(false));
+    });
+    if asked.is_err() {
+        return false;
+    }
+    for _ in 0..50 {
+        if let Ok(on) = rx.try_recv() {
+            ui_log(format!("raise_main: main window on screen: {on}"));  // also traced
+            return on;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    false
 }
 
 #[cfg(target_os = "macos")]
