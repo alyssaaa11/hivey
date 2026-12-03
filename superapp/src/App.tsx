@@ -348,6 +348,10 @@ function setAutocompact(id: string, n: number) {
 function AgentCommands({ a, onNote, send }: { a: AgentChat; onNote: (n: string | null) => void; send: (t: string) => void }) {
   const [armed, setArmed] = useState(false);
   const [picking, setPicking] = useState(false);
+  // the inline editor: a new prompt button ("new"), or the id of the prompt button being changed
+  const [editing, setEditing] = useState<string | null>(null);
+  const [eName, setEName] = useState("");
+  const [ePrompt, setEPrompt] = useState("");
   const buttons = useChatButtons();
   useEffect(() => {
     if (!armed) return;
@@ -360,10 +364,53 @@ function AgentCommands({ a, onNote, send }: { a: AgentChat; onNote: (n: string |
   const run = (cmd: string, done: string) =>
     api.paneSend(a.paneId ?? a.id, cmd, a.hv).then(() => onNote(done), (e) => onNote(`${cmd} failed: ${e}`));
   const shown = buttons.filter((b) => !b.hidden && (b.kind === "prompt" || claude));
-  if (!shown.length) return null;
+  const hiddenOnes = buttons.filter((b) => b.hidden && (b.kind === "prompt" || claude));
+  const openEditor = (b?: ChatButton) => { setEditing(b ? b.id : "new"); setEName(b?.label ?? ""); setEPrompt(b?.prompt ?? ""); };
+  // × on a button: your own prompt buttons are deleted; the built-in ones are hidden (＋ shows them again)
+  const remove = (b: ChatButton) => {
+    saveChatButtons(b.kind === "prompt" && !["status", "explain", "wiki"].includes(b.id)
+      ? buttons.filter((x) => x.id !== b.id)
+      : buttons.map((x) => (x.id === b.id ? { ...x, hidden: true } : x)));
+    onNote(`removed ${b.label}`);
+  };
+  const saveEditor = () => {
+    const label = eName.trim(), text = ePrompt.trim();
+    if (!label || !text) return;
+    saveChatButtons(editing === "new"
+      ? [...buttons, { id: `p${Date.now().toString(36)}`, label, kind: "prompt", prompt: text }]
+      : buttons.map((x) => (x.id === editing ? { ...x, label, prompt: text } : x)));
+    setEditing(null);
+  };
+  if (editing)
+    return (
+      <span className="agent-cmds cmd-editor">
+        <input autoFocus value={eName} maxLength={40} placeholder="Name, e.g. 🧪 Run tests" onChange={(e) => setEName(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Escape") setEditing(null); if (e.key === "Enter") saveEditor(); }} />
+        <input className="cmd-prompt" value={ePrompt} placeholder="What it sends, e.g. Run the tests and tell me what fails." onChange={(e) => setEPrompt(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Escape") setEditing(null); if (e.key === "Enter") saveEditor(); }} />
+        <button className="cmd-save" disabled={!eName.trim() || !ePrompt.trim()} onClick={saveEditor}>{editing === "new" ? "Add" : "Save"}</button>
+        <button onClick={() => setEditing(null)}>Cancel</button>
+        {editing === "new" && hiddenOnes.length > 0 && (
+          <span className="cmd-hidden">or show again:{hiddenOnes.map((b) => (
+            <button key={b.id} onClick={() => { saveChatButtons(buttons.map((x) => (x.id === b.id ? { ...x, hidden: false } : x))); setEditing(null); }}>{b.label}</button>
+          ))}</span>
+        )}
+      </span>
+    );
   return (
     <span className="agent-cmds">
-      {shown.map((b) => {
+      {shown.map((b) => (
+        <span key={b.id} className="cmd-wrap"
+          onContextMenu={b.kind === "prompt" ? (e) => { e.preventDefault(); openEditor(b); } : undefined}>
+          {one(b)}
+          <button className="cmd-x" title={b.kind === "prompt" ? "Remove this button (right-click the button to change it)" : "Hide this button (＋ shows it again)"}
+            onClick={() => remove(b)}>×</button>
+        </span>
+      ))}
+      <button className="cmd-add" title="Add your own button: a name and the prompt it sends" onClick={() => openEditor()}>＋</button>
+    </span>
+  );
+  function one(b: ChatButton) {
         if (b.kind === "prompt")
           return (
             <button key={b.id} title={`Send: ${b.prompt}`} disabled={!b.prompt?.trim()}
@@ -406,9 +453,7 @@ function AgentCommands({ a, onNote, send }: { a: AgentChat; onNote: (n: string |
             {armed ? "Click again to clear" : b.label}
           </button>
         );
-      })}
-    </span>
-  );
+  }
 }
 
 /** ⚙ Settings → Chat buttons: show or hide each button under an agent's chat, rename it, reorder,

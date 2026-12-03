@@ -541,3 +541,16 @@ body.resizing-chat iframe { pointer-events: none; }
 /* the Context button's two choices, under an agent's chat */
 .ctx-pick { display: inline-flex; align-items: center; gap: 6px; }
 .ctx-pick button.on { border-color: var(--accent); color: var(--accent); }
+/* the chat buttons, edited in place: × on a button (on hover) removes it, ＋ adds one, right-click changes one */
+.agent-cmds .cmd-wrap { position: relative; display: inline-flex; }
+.agent-cmds .cmd-wrap > .cmd-x { position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; padding: 0; border-radius: 50%;
+  font-size: 13px; line-height: 1; display: grid; place-items: center; opacity: 0; pointer-events: none;
+  background: #3b1416; border-color: #f87171; color: #fecaca; transition: opacity .12s; }
+.agent-cmds .cmd-wrap:hover > .cmd-x { opacity: 1; pointer-events: auto; }
+.agent-cmds .cmd-add { width: 36px; padding: 7px 0; font-size: 18px; line-height: 1; border-style: dashed; }
+.agent-cmds.cmd-editor { flex: 1; }
+.cmd-editor input { font: inherit; font-size: 14px; padding: 7px 12px; border-radius: 999px; border: 1px solid rgba(94, 234, 212, .55);
+  background: rgba(8, 20, 24, .85); color: #e6fffb; outline: none; width: 190px; }
+.cmd-editor input.cmd-prompt { flex: 1; min-width: 260px; }
+.cmd-editor .cmd-save { background: rgba(94, 234, 212, .25); }
+.cmd-editor .cmd-hidden { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: #94a3b8; }
