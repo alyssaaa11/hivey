@@ -1498,15 +1498,12 @@ export default function App() {
       }
       if (!d || d.hivey !== "open-agent" || typeof d.pane !== "string" || !d.pane) return;
       const name = typeof d.name === "string" ? d.name : undefined;
-      // An agent of a named hivey session: from now on its chats are read through that session. The fleet
-      // opened a terminal on the session if none showed it, so the app comes back to the front after it.
+      // An agent of a named hivey session: from now on its chats are read through that session (no terminal
+      // needed: the session's server answers on its own).
       const hv = typeof d.hvSession === "string" && HV_SESSION.test(d.hvSession) ? d.hvSession : undefined;
-      if (hv) {
-        if (!hvSessions.current.includes(hv)) {
-          hvSessions.current = [...hvSessions.current, hv];
-          localStorage.setItem(HV_SESSIONS_KEY, JSON.stringify(hvSessions.current));
-        }
-        setTimeout(() => api.raiseMain().catch(() => {}), 1500);
+      if (hv && !hvSessions.current.includes(hv)) {
+        hvSessions.current = [...hvSessions.current, hv];
+        localStorage.setItem(HV_SESSIONS_KEY, JSON.stringify(hvSessions.current));
       }
       const pane = hv ? `${hv}/${d.pane}` : d.pane;
       // Remember the fleet view it came from: it stays lit in the menu and "← back" returns to it.

@@ -179,11 +179,9 @@ function openInApp(a, details = false) {
     return true;
   }
   if (!EMBED || !a.pane || a.asleep || a.outside) return false;
-  // an agent of another hivey session: a terminal on that session first (only if none shows it), then the
-  // app opens its chat through that session
+  // an agent of another hivey session: the app opens its rich chat through that session (its server runs without
+  // a terminal, so none is opened: one would cover the chat and show whichever agent that session has in front)
   const hv = a.hv_session && a.hv_session !== 'default' ? a.hv_session : undefined;
-  if (hv) fetch('/hv-fleet-action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'session-ensure', session: hv }) })
-    .then(r => r.json()).then(j => { if (!j.ok) toast(j.message || `could not open session ${hv}`); }).catch(() => {});
   window.parent.postMessage({ hivey: 'open-agent', pane: a.pane, name: a.name, details, ...(hv ? { hvSession: hv } : {}) }, '*');
   return true;
 }
