@@ -38,3 +38,19 @@ describe("loadChatButtons", () => {
     expect(loadChatButtons().map((b) => b.id)).toEqual(["status"]);
   });
 });
+
+describe("explain better switch", () => {
+  it("adds its note to typed prompts, never to slash commands or empty text", async () => {
+    const { withExplain, EXPLAIN_EVERY, EXPLAIN_PROMPT } = await import("./chatButtons");
+    expect(withExplain("why is it slow?")).toBe(`why is it slow?\n\n<hivey-explain>${EXPLAIN_EVERY}</hivey-explain>`);
+    expect(withExplain("/compact")).toBe("/compact");
+    expect(withExplain("  ")).toBe("  ");
+    expect(withExplain("hi", EXPLAIN_PROMPT)).toContain(EXPLAIN_EVERY);
+    expect(withExplain("hi", "Use one short paragraph.")).toContain("<hivey-explain>Use one short paragraph.</hivey-explain>");
+  });
+  it("is hidden from your bubble", async () => {
+    const { withExplain } = await import("./chatButtons");
+    const { cleanUserText } = await import("./claude");
+    expect(cleanUserText(withExplain("why is it slow?"))).toBe("why is it slow?");
+  });
+});

@@ -17,6 +17,47 @@ export const STATUS_PROMPT =
 export const EXPLAIN_PROMPT =
   "Explain that to me again so it is easy to understand, in clear, simple English. Start with the main idea in one or two plain sentences. Then show it: a Mermaid diagram of how the pieces connect or the steps flow, a table when you compare things, and a short list of labelled points with one concrete example. Avoid jargon; when you must use a term, say what it means in a few words.";
 
+/** 🎨 Explain better is a switch: while it is on, every prompt you type to an agent carries this
+ *  note, so the first answer already comes explained. The app hides the note in your bubble. */
+export const EXPLAIN_EVERY =
+  "Answer so it is easy to understand, in clear, simple English. Start with the main idea in one or two plain sentences. Then show it when it helps: a Mermaid diagram of how the pieces connect or the steps flow, a table when you compare things, and a short list of labelled points with one concrete example. Avoid jargon; when you must use a term, say what it means in a few words.";
+
+const EXPLAIN_KEY = "superapp.explainAlways.v1";
+const EXPLAIN_EVENT = "superapp-explain-always";
+
+export function explainAlways(): boolean {
+  return localStorage.getItem(EXPLAIN_KEY) === "1";
+}
+
+export function setExplainAlways(on: boolean) {
+  localStorage.setItem(EXPLAIN_KEY, on ? "1" : "0");
+  window.dispatchEvent(new Event(EXPLAIN_EVENT));
+}
+
+/** Whether 🎨 Explain better is on, kept in step across open chats and windows. */
+export function useExplainAlways(): boolean {
+  const [on, setOn] = useState(explainAlways);
+  useEffect(() => {
+    const f = () => setOn(explainAlways());
+    window.addEventListener(EXPLAIN_EVENT, f);
+    window.addEventListener("storage", f);
+    return () => {
+      window.removeEventListener(EXPLAIN_EVENT, f);
+      window.removeEventListener("storage", f);
+    };
+  }, []);
+  return on;
+}
+
+/** A typed prompt with the explain note added (slash commands and empty text stay as they are).
+ *  `note` is the Explain button's own text when you changed it, else EXPLAIN_EVERY. */
+export function withExplain(t: string, note?: string): string {
+  const text = t.trim();
+  if (!text || text.startsWith("/")) return t;
+  const n = note?.trim() && note.trim() !== EXPLAIN_PROMPT ? note.trim() : EXPLAIN_EVERY;
+  return `${t}\n\n<hivey-explain>${n}</hivey-explain>`;
+}
+
 const EXPLAIN_BUTTON: ChatButton = { id: "explain", label: "🎨 Explain better", kind: "prompt", prompt: EXPLAIN_PROMPT };
 
 export const WIKI_PROMPT =

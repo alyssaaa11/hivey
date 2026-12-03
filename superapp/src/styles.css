@@ -547,6 +547,9 @@ body.resizing-chat iframe { pointer-events: none; }
   font-size: 13px; line-height: 1; display: grid; place-items: center; opacity: 0; pointer-events: none;
   background: #3b1416; border-color: #f87171; color: #fecaca; transition: opacity .12s; }
 .agent-cmds .cmd-wrap:hover > .cmd-x { opacity: 1; pointer-events: auto; }
+.agent-cmds .cmd-toggle .cmd-check { font-size: 15px; opacity: 0.8; }
+.agent-cmds .cmd-toggle.on { border-color: rgba(52, 211, 153, 0.75); background: rgba(52, 211, 153, 0.16); box-shadow: 0 0 10px rgba(52, 211, 153, 0.25); }
+.agent-cmds .cmd-toggle.on .cmd-check { opacity: 1; color: #34d399; }
 .agent-cmds .cmd-add { width: 36px; padding: 7px 0; font-size: 18px; line-height: 1; border-style: dashed; }
 .agent-cmds.cmd-editor { flex: 1; }
 .cmd-editor input { font: inherit; font-size: 14px; padding: 7px 12px; border-radius: 999px; border: 1px solid rgba(94, 234, 212, .55);

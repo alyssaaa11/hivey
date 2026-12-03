@@ -10,7 +10,7 @@ import { Lightbox } from "./render/Lightbox";
 import { showcase } from "./lib/showcase";
 import { buildDesks } from "./lib/desks";
 import { agentChats, type AgentChat, type Pane } from "./lib/agents";
-import { resetChatButtons, saveChatButtons, useChatButtons, type ChatButton } from "./lib/chatButtons";
+import { resetChatButtons, saveChatButtons, setExplainAlways, useChatButtons, useExplainAlways, withExplain, type ChatButton } from "./lib/chatButtons";
 import { Markdown } from "./render/Markdown";
 import { MediaStrip } from "./render/Media";
 import { QuestionCard } from "./render/QuestionCard";
@@ -240,6 +240,10 @@ function AgentView({ a, detailsMode, openDetails, onMoved }: { a: AgentChat; det
   // While a question is open, Enter in its terminal would pick the highlighted option: typed
   // text answers a lone single-select question, otherwise the composer waits.
   const typedAnswer = pending && pending.questions.length === 1 && !pending.questions[0].multiSelect;
+  // 🎨 Explain better switched on (and shown): every prompt you type here carries its note
+  const chatButtons = useChatButtons();
+  const explainOn = useExplainAlways();
+  const explainBtn = explainOn ? chatButtons.find((b) => b.id === "explain" && !b.hidden) : undefined;
   const send = (t: string) => {
     if (pending) {
       if (!typedAnswer) return setNote("answer the question above first");
@@ -305,7 +309,7 @@ function AgentView({ a, detailsMode, openDetails, onMoved }: { a: AgentChat; det
         </div>
       ) : (
       <Composer
-        onSend={send}
+        onSend={(t) => send(explainBtn && !pending ? withExplain(t, explainBtn.prompt) : t)}
         busy={!!pending && !typedAnswer}
         placeholder={pending ? (typedAnswer ? "Type your own answer to the question above…" : "Answer the question above…") : "Enter your prompt here…"}
       />
@@ -353,6 +357,7 @@ function AgentCommands({ a, onNote, send }: { a: AgentChat; onNote: (n: string |
   const [eName, setEName] = useState("");
   const [ePrompt, setEPrompt] = useState("");
   const buttons = useChatButtons();
+  const explainOn = useExplainAlways();
   useEffect(() => {
     if (!armed) return;
     const t = setTimeout(() => setArmed(false), 4000);
@@ -411,6 +416,14 @@ function AgentCommands({ a, onNote, send }: { a: AgentChat; onNote: (n: string |
     </span>
   );
   function one(b: ChatButton) {
+        if (b.id === "explain" && b.kind === "prompt")
+          return (
+            <button key={b.id} className={`cmd-toggle ${explainOn ? "on" : ""}`} role="switch" aria-checked={explainOn}
+              title={explainOn ? "On: every prompt you type asks for an easy-to-understand answer (click to turn off; right-click to change the wording)" : "Off: click so every prompt you type asks for an easy-to-understand answer, with a diagram, a table or an example when it helps"}
+              onClick={() => { setExplainAlways(!explainOn); onNote(explainOn ? "Explain better is off" : "Explain better is on: your next prompts ask for easy-to-understand answers"); }}>
+              <span className="cmd-check">{explainOn ? "☑" : "☐"}</span> {b.label}
+            </button>
+          );
         if (b.kind === "prompt")
           return (
             <button key={b.id} title={`Send: ${b.prompt}`} disabled={!b.prompt?.trim()}
