@@ -146,6 +146,8 @@ export function toolResultText(content: Any): string {
 export function cleanUserText(t: string): string {
   return t
     .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "")
+    // a background task (subagent, shell) finishing: a note for the agent, not something you typed
+    .replace(/<task-notification>[\s\S]*?(<\/task-notification>|$)/g, "")
     .replace(/<(command-[a-z]+|local-command-[a-z]+)>[\s\S]*?<\/\1>/g, "")
     .trim();
 }

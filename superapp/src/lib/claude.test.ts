@@ -42,6 +42,8 @@ describe("stream-json", () => {
   it("hides injected wrappers in user prompts", () => {
     expect(cleanUserText("<system-reminder>x</system-reminder>")).toBe("");
     expect(cleanUserText("[hivey] hello <system-reminder>x</system-reminder>")).toBe("[hivey] hello");
+    expect(cleanUserText("<task-notification>\n<task-id>a1</task-id>\n<result>VERDICT: FAIL</result>\n</task-notification>")).toBe("");
+    expect(cleanUserText("<task-notification><status>completed</status>")).toBe("");
   });
 });
 
