@@ -801,30 +801,32 @@ NEW_SESSION_ARGS = {
 
 
 def new_session(exe: str, sock: str | None, desk: dict) -> tuple[bool, str]:
-    """＋ on an agent's card: one more session of that agent, fresh (no resume): a new tab in its space, in
-    its folder, running the same CLI. The fleet then shows it joined under the agent's card."""
+    """＋ on an agent's card: one more session of that agent, fresh (no resume), like hivey's "new pane
+    right": its pane splits to the right, in its folder, running the same CLI, and hivey comes forward on it.
+    The fleet then shows it joined under the agent's card."""
     kind = str(desk.get("cli_id") or "")
     if kind not in NEW_SESSION_ARGS:
         return False, f"a new {desk.get('cli') or kind} session can't be started from here; start it in hivey"
     folder = os.path.expanduser(desk.get("folder") or "")
-    ws = desk.get("workspace") or ""
     if not folder or not os.path.isdir(folder):
         return False, "could not tell which folder it works in"
-    if not ws:
-        return False, "could not tell which space it is in"
+    target = str(desk.get("pane") or "")
+    if not target:
+        return False, "could not tell which pane it is in"
     base = str(desk.get("name") or "agent").split(" · ")[0]
-    p = hv(exe, sock, "tab", "create", "--workspace", ws, "--cwd", folder, "--label", f"{desk.get('emoji') or ''} {base}".strip(),
-           "--no-focus")
+    p = hv(exe, sock, "pane", "split", target, "--direction", "right", "--cwd", folder, "--focus")
     try:
-        pane = (json.loads(p.stdout or "{}").get("result", {}).get("root_pane") or {}).get("pane_id") or ""
+        res = json.loads(p.stdout or "{}").get("result", {})
+        pane = (res.get("pane") or res.get("root_pane") or {}).get("pane_id") or ""
     except ValueError:
         pane = ""
     if p.returncode != 0 or not pane:
-        return False, (p.stderr or p.stdout).strip()[-200:] or "could not open a new tab in its space"
+        return False, (p.stderr or p.stdout).strip()[-200:] or "could not open a new pane beside it"
     r = hv(exe, sock, "pane", "run", pane, f"{kind} {NEW_SESSION_ARGS[kind]}")
     if r.returncode != 0:
-        return False, (r.stderr or r.stdout).strip()[-200:] or "could not start the agent in the new tab"
-    return True, f"started a fresh {base} session in a new tab of its space"
+        return False, (r.stderr or r.stdout).strip()[-200:] or "could not start the agent in the new pane"
+    raise_terminal(desk.get("hv_session"))
+    return True, f"started a fresh {base} session in a new pane on its right"
 
 
 # hivey: the flags of an outside Claude Code session carried into hivey when it moves (simple ones only)

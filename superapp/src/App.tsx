@@ -1467,6 +1467,7 @@ export default function App() {
     const onMessage = (e: MessageEvent) => {
       const d = e.data;
       if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(e.origin)) return;
+      if (d && typeof d.hivey === "string" && d.hivey.startsWith("open-")) api.uiLog(`fleet asks: ${d.hivey} ${d.pane ?? d.id ?? d.chat ?? ""}`);
       // A link or dashboard the page wants in a new tab: your default browser (http/https only)
       if (d && d.hivey === "open-url" && typeof d.url === "string" && /^https?:\/\//.test(d.url)) {
         api.openExternal(d.url).catch((err) => api.uiLog(`open url: ${err}`));
@@ -1656,6 +1657,9 @@ export default function App() {
   const active = view?.type === "claude" ? chats[view.id] : undefined;
   const chatsOfAgents = [...agentChats(panes, swarms), ...Object.entries(extra).flatMap(([s, v]) => agentChats(v.panes, v.swarms, s))];
   const activeAgent = view?.type === "agent" ? view.outside ?? chatsOfAgents.find((a) => a.id === view.pane) : undefined;
+  // The app log says what an agent view showed: its chat, or the "looking for" note (not in the pane list).
+  const agentShown = view?.type === "agent" ? `${view.pane}: ${activeAgent ? "chat" : "not in the pane list"}` : "";
+  useEffect(() => { if (agentShown) api.uiLog(`agent view ${agentShown}`); }, [agentShown]);
   // Details in its own window: when it is open, it follows the agent whose chat you open (opening a chat never opens it).
   const activeAgentId = activeAgent?.id;
   useEffect(() => {

@@ -490,7 +490,7 @@ function roomTile(a, sub = false, pin = '') {
 // ＋ on a card: start one more session of that agent, fresh, in a new tab of its space (not for hivey app
 // chats or sessions outside hivey: there is no space to open it in)
 const newBtn = a => a.superapp || a.outside ? '' :
-  `<span class="newb" role="button" data-new="${esc(a.id)}" title="Start a fresh ${esc(baseName(a))} session (a new conversation in a new tab of its space)">+</span>`;
+  `<span class="newb" role="button" data-new="${esc(a.id)}" title="Start a fresh ${esc(baseName(a))} session in a new pane on its right, like hivey's new pane right">+</span>`;
 async function newSession(a, el) {
   if (el.classList.contains('busy')) return;
   el.classList.add('busy');

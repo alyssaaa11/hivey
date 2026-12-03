@@ -362,6 +362,8 @@ td.j{max-width:420px}
 .rig{position:relative;z-index:1;display:grid;grid-template-columns:1fr minmax(300px,380px) 1fr;gap:14px;align-items:center;
   min-height:calc(100vh - 232px);padding:26px 18px 46px;transform-style:preserve-3d;
   transform:translateY(var(--ty,0px)) scale(var(--sc,1)) translateZ(var(--rz)) rotateX(var(--rx)) rotateY(var(--ry));transition:transform .25s ease-out;--c:56 189 248}
+/* the walls lean back behind the rig's flat box: let clicks through it to the cards (＋ on the far cards) */
+.rig{pointer-events:none}.rig>*{pointer-events:auto}
 .wall{position:relative;display:grid;grid-template-columns:repeat(auto-fill,var(--tile));grid-auto-rows:calc((var(--tile) - 12px) / 2);grid-auto-flow:row dense;gap:12px;align-content:center;
   max-height:calc(100vh - 300px);overflow:auto;padding:18px;border-radius:26px;scrollbar-width:thin;
   background:linear-gradient(180deg,rgba(56,189,248,.07),rgba(10,14,26,.5));border:1px solid rgba(56,189,248,.28);border-top:3px solid rgba(56,189,248,.75);
