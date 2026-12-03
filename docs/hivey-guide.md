@@ -267,8 +267,7 @@ hivey voice quiet 22-8              # silence only the voice at those hours (off
 ```
 
 While it's on, nothing is spoken (pet, agents' summaries; bubbles still show), hivey plays no
-notification sounds or terminal bell, and Slack posts are held and sent as one catch-up message
-when it ends. Agents keep working, and Slack messages still reach them. The schedule runs even
+notification sounds or terminal bell. Agents keep working, and Slack messages still reach them. The schedule runs even
 with every hivey window closed; switching by hand lasts until the next start or end. The machine
 must still stay awake.
 

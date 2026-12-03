@@ -213,7 +213,9 @@ setup --slack`), which invites them; if one was made another way, make sure the 
 When creating a swarm or agent, ask the user whether it should get a Slack channel. Never ask
 for the Slack token in chat: the user types it into `hivey slack connect`.
 **Slack is human ↔ agent only.** The relay brings the user's Slack messages to the master and
-posts messages to `human`; agents talk to each other on hivey's local bus (`hivey msg send`),
+posts messages to `human` only while the user is talking there (their last message to the swarm
+came from Slack, in the last 3 hours; one from the hivey app ends it): the user starts Slack
+conversations, agents never do. Agents talk to each other on hivey's local bus (`hivey msg send`),
 never through Slack. The master pane of an agent or swarm with a channel is always named
 **slack**: it's the pane the user's Slack (and pet) messages wake, so keep side work in the
 space's other panes and that pane's history small. When the slack pane is gone and a message
@@ -287,8 +289,9 @@ Voices: `hivey voice` (who speaks agents' `DONE:` summaries: tts, say or off; de
 one installed). The local Kokoro voices are optional: `hivey voice install` (or picking one in
 settings → voice, which opens the hivey.tts plugin's install tab) installs the `tts` tool.
 While on (`~/.hivey/quiet` exists): nothing is spoken (pet, agents' summaries), hivey plays no
-notification sounds or terminal bell, and Slack posts are held: the relay holds them and
-send one catch-up message when it ends. Agents keep working, and Slack → agents still works.
+notification sounds or terminal bell. Agents keep working, and Slack → agents still works.
+Slack gets agents' replies only while the user is talking to them there (their last message came
+from Slack, in the last 3 hours); otherwise they stay in the hivey app.
 The schedule (`~/.hivey/quiet.json`) is switched by the hivey server at the start and end of its
 times (any minute); a switch by hand lasts until the next start or end. Only turn it on or off, or change the
 schedule, when the user asks.

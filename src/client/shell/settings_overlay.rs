@@ -504,7 +504,7 @@ fn render_quiet(
         area.x,
         area.y + 1,
         area.width,
-        "quiet mode turns on and off by itself every day: no voice, no sounds, Slack posts held",
+        "quiet mode turns on and off by itself every day: no voice, no sounds",
         Style::default().fg(palette.overlay1).bg(palette.panel_bg),
     );
     let label_style = Style::default().fg(palette.text).bg(palette.panel_bg);

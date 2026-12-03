@@ -8,22 +8,15 @@ Slack → bus   Human messages in the channel become bus messages from `human`:
               `@coordinator`/`@master` → the master, no mention → the master.
               Posts agents make in the channel ("*[agent]* text") are for the human and
               are never forwarded to other agents.
-bus → Slack   Messages to or from the human (and hivey's own notices) are mirrored into
-              the channel; agent↔agent messages never are. Agents' messages to the human go
-              out as plain text; the human's and hivey's keep their "👤 *human → master*:" label. The swarm's own `comms.slack`
-              (`hivey swarm comms <slug> --slack human|off`, read live), else config
-              "mirror", can turn it "off". Messages that came from Slack are never echoed.
-At the Mac    While the human is using this Mac (keyboard or mouse in the last AWAY_MIN minutes),
-              bus → Slack posts are held the same way: they read agents' questions in the hivey
-              app's chat, where they answer with a click. When they step away, what's held goes
-              out as one catch-up message. Config "hold_while_here": false turns this off.
-Quiet mode    While ~/.hivey/quiet exists (hivey menu → quiet mode, `hivey quiet on`), bus →
-              Slack posts are held; when it ends they go out as one catch-up message, with
-              posts agents held through swarm_slack.py (~/.hivey/quiet-held/<channel>.jsonl).
-              Slack → bus keeps working. While the human is talking in the channel (a message
-              in the last TALKING_MIN minutes) quiet mode doesn't apply to it: replies go out
-              at once, and so does whatever was held.
-
+bus → Slack   Only while the human is talking to the swarm on Slack: their last message to it
+              was written in the channel, less than SLACK_OPEN_HOURS ago. Then agents'
+              messages to the human (and hivey's notices) go out at once, as plain text.
+              Otherwise nothing is posted, not even later as a catch-up: the human reads it in
+              the hivey app, and only they start a Slack conversation. A message the human
+              sends from the app ends the Slack conversation. Agent↔agent messages never go to
+              Slack. The swarm's own `comms.slack` (`hivey swarm comms <slug> --slack
+              human|off`, read live), else config "mirror", can turn it "off". Messages that
+              came from Slack are never echoed.
 Environment (set by `hivey swarm launch --addon hivey.slack-relay`):
   HIVEY_SWARM_ROOT     swarm folder (required)   HIVEY_SWARM_SLUG   swarm slug
   HIVEY_SWARM_CHANNEL  Slack channel id (else the manifest's channel_id)
@@ -53,7 +46,7 @@ from pathlib import Path
 
 SENDER_RE = re.compile(r"^(?:(?::[a-z0-9_+-]+:|[^\x00-\x7F]+)\s+)?\*\[([^\]]+)\]\*\s*")
 MENTION_RE = re.compile(r"@([a-z][a-z0-9_-]*)")
-# The relay's own posts: a mirror ("👤 *human → coordinator*: …") or a quiet-mode catch-up.
+# The relay's own posts: a mirror ("👤 *human → coordinator*: …") or an older relay's quiet-mode catch-up.
 # Slack returns emoji as :shortcodes:. Agent posts ("*[scout]* …") don't match.
 RELAY_POST_RE = re.compile(
     r"^(?::[a-z0-9_+-]+:|[^\x00-\x7F]+)\s+\*(?:[^*\n]+ → [^*\n]+|Quiet mode ended[^*\n]*)\*")
@@ -63,10 +56,7 @@ ROLE_EMOJI = {"master": "🧭", "critic": "🧐", "script": "⚙️"}
 FIXED_EMOJI = {"human": "👤", "hivey": "⚙️"}
 PALETTE = ["🦊", "🐙", "🦉", "🐝", "🦄", "🐬", "🦖", "🐢", "🦜", "🐳", "🦋", "🐧"]
 KEEP_GUARDS = 500  # echo-guard ids/timestamps remembered
-KEEP_HELD = 500  # posts held in quiet mode
-AWAY_MIN = 5  # minutes without keyboard or mouse before the human counts as away from the Mac
-TALKING_MIN = 30  # minutes after the human's last message that quiet mode skips the channel
-CATCH_UP_LINES = 40  # lines in the catch-up message; the rest are counted
+SLACK_OPEN_HOURS = 3  # how long after the human's last Slack message replies still go to Slack
 POLL_FALLBACK = 60  # seconds between history polls while the socket hub is down
 HUB_ROUND = 2  # seconds between rounds while the socket hub delivers (local file reads only)
 ALERT_AFTER = 3  # failed rounds in a row before the relay alerts the user (then it backs off)
@@ -177,24 +167,6 @@ def format_mirror(message, roles, slug, plain=False):
         return f"{kind.strip()} {message.get('text', '')}".strip()
     return (f"{emoji(message.get('from', '?'), roles)} *{short(message.get('from', '?'))} → "
             f"{short(target)}*{kind}: {message.get('text', '')}")
-
-
-def format_catch_up(lines, ended=True, why="quiet"):
-    """The one message that replaces the posts held while quiet mode was on (`ended` False:
-    it's still on, but the human is talking in the channel). `why` "away": they were held
-    while the human was at the Mac, and the human has stepped away."""
-    shown = [line if len(line) <= 600 else line[:600] + "…" for line in lines[-CATCH_UP_LINES:]]
-    count = f"{len(lines)} update{'s' if len(lines) != 1 else ''}"
-    if why == "away":
-        head = f"🖥 *While you were at the Mac: {count} (answered in the hivey app if you did)*"
-        if len(lines) > len(shown):
-            head += f" _(last {len(shown)}; all of them: `hivey msg log`)_"
-        return "\n".join([head] + shown)
-    head = (f"🌙 *Quiet mode ended: {count} while it was on*" if ended
-            else f"🌙 *{count} held by quiet mode*")
-    if len(lines) > len(shown):
-        head += f" _(last {len(shown)}; all of them: `hivey msg log`)_"
-    return "\n".join([head] + shown)
 
 
 def new_bus_messages(path, offset):
@@ -334,46 +306,6 @@ def hivey_dir():
     return Path(os.environ.get("HIVEY_HOME") or Path.home() / ".hivey")
 
 
-def quiet_mode_on():
-    return (hivey_dir() / "quiet").exists()
-
-
-def idle_seconds():
-    """Seconds since the last keyboard or mouse input on this Mac; None when unknown."""
-    if sys.platform != "darwin":
-        return None
-    try:
-        out = subprocess.run(["ioreg", "-c", "IOHIDSystem", "-d", "4"], capture_output=True,
-                             text=True, timeout=5).stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
-    match = re.search(r'"HIDIdleTime"\s*=\s*(\d+)', out)
-    return int(match.group(1)) / 1e9 if match else None
-
-
-def at_the_mac():
-    """The human is using this Mac right now (unknown counts as away, so Slack still works)."""
-    idle = idle_seconds()
-    return idle is not None and idle < AWAY_MIN * 60
-
-
-def take_held_posts(channel):
-    """Posts agents held through swarm_slack.py in quiet mode for this channel (claimed by
-    renaming the file, so a concurrent writer starts a new one)."""
-    path = hivey_dir() / "quiet-held" / f"{channel}.jsonl"
-    claimed = path.with_suffix(f".{os.getpid()}.claimed")
-    try:
-        path.replace(claimed)
-    except FileNotFoundError:
-        return []
-    texts = []
-    for line in claimed.read_text().splitlines():
-        try:
-            texts.append(json.loads(line)["text"])
-        except (json.JSONDecodeError, KeyError, TypeError):
-            continue
-    claimed.unlink()
-    return texts
 
 
 def desktop_notify(text):
@@ -393,15 +325,12 @@ def log(line):
 
 
 class Relay:
-    def __init__(self, root, slack, hivey, channel, scope, quiet=quiet_mode_on,
-                 held_posts=take_held_posts, notify=None, clock=time.time, hub=None,
-                 here=lambda: False):
+    def __init__(self, root, slack, hivey, channel, scope, notify=None, clock=time.time, hub=None):
         self.root, self.slack, self.hivey = Path(root), slack, hivey
         self.notify = notify or desktop_notify
         self.failures, self.alerted, self.last_error = 0, False, ""
         self.channel, self.scope = channel, scope
-        self.quiet, self.held_posts, self.clock = quiet, held_posts, clock
-        self.here = here  # the human is at the Mac: hold posts for the app's chat
+        self.clock = clock
         # The Socket Mode hub (socket_hub.py); None: poll conversations.history every round.
         self.hub, self.hub_live, self.last_poll = hub, False, 0.0
         self.state_path = self.root / ".swarm" / "slack_relay_state.json"
@@ -413,7 +342,8 @@ class Relay:
             self.state = {"last_ts": f"{time.time():.6f}",
                           "bus_offset": self.bus_path.stat().st_size if self.bus_path.exists() else 0,
                           "injected": [], "posted": []}
-        self.state.setdefault("held", [])
+        self.state.pop("held", None)  # posts older relays held for a catch-up: never sent now
+        self.state.pop("held_why", None)
         self.me = None  # (bot id, bot user id), from Slack once
 
     def own_bot(self):
@@ -441,7 +371,6 @@ class Relay:
     def save(self):
         for key in ("injected", "posted"):
             self.state[key] = self.state[key][-KEEP_GUARDS:]
-        self.state["held"] = self.state["held"][-KEEP_HELD:]
         tmp = self.state_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.state))
         tmp.replace(self.state_path)
@@ -488,49 +417,32 @@ class Relay:
                 except RuntimeError as err:
                     log(f"slack → bus  failed for {target}: {err}")
 
-    def human_talking(self):
-        """The human wrote in the channel lately: they're here, so replies shouldn't wait."""
-        at = self.state.get("human_at")
-        return at is not None and self.clock() - at < TALKING_MIN * 60
+    def slack_open(self):
+        """The human is talking to the swarm on Slack: their last message to it came from the
+        channel, less than SLACK_OPEN_HOURS ago (a message from the hivey app ends it)."""
+        at, app = self.state.get("human_at"), self.state.get("human_app_at")
+        return (at is not None and self.clock() - at < SLACK_OPEN_HOURS * 3600
+                and (app is None or app < at))
 
     def bus_to_slack(self, manifest):
-        quiet_mode = self.quiet()
-        here = not quiet_mode and self.here()
-        quiet = (quiet_mode or here) and not self.human_talking()
-        if not quiet:
-            self.catch_up(ended=not quiet_mode,
-                          why="away" if self.state.get("held_why") == "away" else "quiet")  # before reading the bus: if it fails, nothing new is lost
         messages, self.state["bus_offset"] = new_bus_messages(self.bus_path, self.state["bus_offset"])
         roles = roster(manifest)
         scope = mirror_scope(manifest, self.scope)
+        injected = set(self.state["injected"])
         for message in messages:
-            if not should_mirror(message, scope, roles, set(self.state["injected"])):
+            if message.get("from") == "human" and message.get("id") not in injected and not message.get("copy"):
+                self.state["human_app_at"] = self.clock()  # written in the hivey app, not Slack
+            if not should_mirror(message, scope, roles, injected):
+                continue
+            if not self.slack_open():
+                log(f"bus → app    {message.get('from')} → {message.get('to')} "
+                    "(not posted: the human isn't talking on Slack)")
                 continue
             text = format_mirror(message, roles, manifest.get("slug", ""),
                                  plain=self.own_bot() is not None)
-            if quiet:
-                self.state["held"].append(text)
-                self.state["held_why"] = "away" if here else "quiet"
-                log(f"bus → held   {message.get('from')} → {message.get('to')} "
-                    f"({'at the Mac' if here else 'quiet mode'})")
-                continue
             ts = self.slack.post(self.channel, text)
             self.state["posted"].append(ts)
             log(f"bus → slack  {message.get('from')} → {message.get('to')}")
-
-    def catch_up(self, ended=True, why="quiet"):
-        """After quiet mode (or the human leaving the Mac): everything held goes out as one message."""
-        held = self.state["held"] + self.held_posts(self.channel)
-        if not held:
-            return
-        # Saved until posted, so a failed post (or a restart) retries it
-        self.state["held"] = held
-        self.save()
-        ts = self.slack.post(self.channel, format_catch_up(held, ended, why))
-        self.state["posted"].append(ts)
-        self.state["held"] = []
-        self.state.pop("held_why", None)
-        log(f"bus → slack  catch-up of {len(held)} held post(s)")
 
     def step(self):
         """One round. The two directions fail independently: a read error (e.g. a missing
@@ -621,9 +533,7 @@ def main():
             log(f"no Slack token: set SLACK_TOKEN or token_command in "
                 f"{os.environ.get('HERDR_PLUGIN_CONFIG_DIR', '?')}/config.json; retrying in 60s")
         time.sleep(60 if not (channel and token) else 0)
-    here = at_the_mac if config.get("hold_while_here", True) else (lambda: False)
-    relay = Relay(root, Slack(token), Hivey(binary, slug), channel, scope, hub=SocketHub(config),
-                  here=here)
+    relay = Relay(root, Slack(token), Hivey(binary, slug), channel, scope, hub=SocketHub(config))
     still_ours = claim(Path(root) / ".swarm" / "slack_relay.pid")
     while True:
         if not still_ours():

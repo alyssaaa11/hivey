@@ -1,5 +1,6 @@
 """Tests for the hivey Slack relay: python3 -m unittest plugins/slack-relay/test_relay.py"""
 import json
+import time
 import os
 import sys
 import tempfile
@@ -25,7 +26,6 @@ class EchoGuards(unittest.TestCase):
         mirror = relay.format_mirror({"from": "human", "to": "coordinator", "text": "hi"}, roles, "ideas")
         self.assertTrue(relay.is_relay_post(mirror))
         self.assertTrue(relay.is_relay_post(":bust_in_silhouette: *human → coordinator*: hi"))
-        self.assertTrue(relay.is_relay_post(relay.format_catch_up(["a", "b"])))
         self.assertTrue(relay.is_relay_post(":crescent_moon: *Quiet mode ended: 13 updates while it was on*"))
         # Agent posts and people's messages still reach the bus.
         self.assertFalse(relay.is_relay_post(":fox_face: *[scout]* found 3"))
@@ -211,7 +211,9 @@ class RoundTrip(unittest.TestCase):
             self.assertEqual(len(hivey.sent), 1)
 
 
-class QuietMode(unittest.TestCase):
+class SlackConversation(unittest.TestCase):
+    """Agents' messages reach Slack only while the human is talking to the swarm there."""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
@@ -220,119 +222,57 @@ class QuietMode(unittest.TestCase):
         self.bus = self.root / ".swarm" / "bus.jsonl"
         self.bus.write_text("")
         self.slack, self.hivey = FakeSlack(), FakeHivey(self.bus)
-        self.quiet = True
-        self.direct = []  # posts agents held through swarm_slack.py
-
-        def held_posts(channel):
-            taken, self.direct[:] = list(self.direct), []
-            return taken
-
         self.now = 1000.0
         self.relay = relay.Relay(self.root, self.slack, self.hivey, "C1", "human",
-                                 quiet=lambda: self.quiet, held_posts=held_posts,
                                  clock=lambda: self.now)
         self.relay.state["last_ts"] = "0"
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def agent_reports(self, text):
+    def bus_message(self, frm, to, text):
         with open(self.bus, "a") as f:
-            f.write(json.dumps({"ev": "msg", "id": text, "from": "ideas/scout",
-                                "to": "human", "swarm": "ideas", "text": text}) + "\n")
+            f.write(json.dumps({"ev": "msg", "id": text, "from": frm, "to": to,
+                                "swarm": "ideas", "text": text}) + "\n")
 
-    def test_holds_posts_then_sends_one_catch_up(self):
-        self.slack.inbox.append({"ts": "1.000000", "text": "@scout keep going overnight"})
+    def test_nothing_reaches_slack_until_the_human_writes_there(self):
+        self.bus_message("ideas/scout", "human", "found 3")
+        self.bus_message("hivey", "human", "scout is blocked")
         self.relay.step()
-        self.now += relay.TALKING_MIN * 60  # the human has gone to bed
-        self.agent_reports("found 3")
-        self.relay.step()
-        self.agent_reports("found 5")
-        self.direct.append("*[scout]* posted directly")
-        self.relay.step()
-        self.assertEqual(self.slack.posted, [], "nothing reaches Slack in quiet mode")
-        self.assertEqual(len(self.hivey.sent), 1, "Slack → bus keeps working")
-        # Held posts survive a relay restart
-        self.relay = relay.Relay(self.root, self.slack, self.hivey, "C1", "human",
-                                 quiet=lambda: self.quiet, held_posts=lambda _channel: [])
-        self.quiet = False
-        self.agent_reports("found 8")
-        self.relay.step()
-        self.assertEqual(len(self.slack.posted), 2)
-        catch_up, after = self.slack.posted
-        self.assertTrue(catch_up.startswith("🌙 *Quiet mode ended: 2 updates"))
-        self.assertIn("found 3", catch_up)
-        self.assertIn("found 5", catch_up)
-        self.assertIn("found 8", after)
-        self.relay.step()
-        self.assertEqual(len(self.slack.posted), 2, "the catch-up is sent once")
-        self.assertEqual(len(self.hivey.sent), 1, "our catch-up post is not injected back")
-
-    def test_replies_go_out_while_the_human_is_talking(self):
-        self.agent_reports("held overnight")
-        self.relay.step()
-        self.assertEqual(self.slack.posted, [])
-        self.slack.inbox.append({"ts": "1.000000", "text": "hi who are you?"})
-        self.agent_reports("I'm scout")
-        self.relay.step()
-        self.assertEqual(len(self.slack.posted), 2, "held posts and the reply go out")
-        self.assertTrue(self.slack.posted[0].startswith("🌙 *1 update held by quiet mode*"))
-        self.assertIn("I'm scout", self.slack.posted[1])
-        self.now += relay.TALKING_MIN * 60
-        self.agent_reports("later")
-        self.relay.step()
-        self.assertEqual(len(self.slack.posted), 2, "quiet again once the human stops")
-
-    def test_catch_up_includes_direct_posts(self):
-        self.direct.append("*[scout]* posted directly")
-        self.quiet = False
-        self.relay.step()
-        self.assertEqual(len(self.slack.posted), 1)
-        self.assertIn("1 update while", self.slack.posted[0])
-        self.assertIn("posted directly", self.slack.posted[0])
-
-    def test_holds_while_the_human_is_at_the_mac(self):
-        self.quiet = False
-        here = [True]
-        self.relay.here = lambda: here[0]
-        self.agent_reports("which option?")
-        self.relay.step()
-        self.assertEqual(self.slack.posted, [], "at the Mac: read in the app, not Slack")
-        here[0] = False  # stepped away
-        self.relay.step()
-        self.assertEqual(len(self.slack.posted), 1)
-        self.assertTrue(self.slack.posted[0].startswith("🖥 *While you were at the Mac: 1 update"))
-        self.assertIn("which option?", self.slack.posted[0])
-        self.agent_reports("done")
-        self.relay.step()
-        self.assertIn("done", self.slack.posted[-1], "away: posts go straight to Slack")
-
-    def test_at_the_mac_but_talking_in_slack_posts_at_once(self):
-        self.quiet = False
-        self.relay.here = lambda: True
+        self.assertEqual(self.slack.posted, [], "read in the hivey app, not Slack")
         self.slack.inbox.append({"ts": "1.000000", "text": "@scout status?"})
-        self.agent_reports("all good")
         self.relay.step()
-        self.assertIn("all good", self.slack.posted[-1])
+        self.bus_message("ideas/scout", "human", "all good")
+        self.relay.step()
+        self.assertEqual(len(self.slack.posted), 1, "no catch-up of the earlier messages")
+        self.assertIn("all good", self.slack.posted[0])
 
-    def test_catch_up_is_bounded(self):
-        message = relay.format_catch_up([f"line {n}" for n in range(100)])
-        self.assertIn("100 updates", message)
-        self.assertIn("last 40", message)
-        self.assertNotIn("line 59\n", message)
-        self.assertTrue(message.endswith("line 99"))
+    def test_the_conversation_ends_after_a_while(self):
+        self.slack.inbox.append({"ts": "1.000000", "text": "@scout research this"})
+        self.relay.step()
+        self.now += relay.SLACK_OPEN_HOURS * 3600 - 60
+        self.bus_message("ideas/scout", "human", "done, here it is")
+        self.relay.step()
+        self.assertEqual(len(self.slack.posted), 1, "a long task's answer still goes to Slack")
+        self.now += 120
+        self.bus_message("ideas/scout", "human", "one more thing")
+        self.relay.step()
+        self.assertEqual(len(self.slack.posted), 1, "hours later it stays in the app")
 
-
-class HeldPostFiles(unittest.TestCase):
-    def test_take_held_posts_claims_the_channel_file_once(self):
-        held = relay.hivey_dir() / "quiet-held"
-        held.mkdir(parents=True, exist_ok=True)
-        (held / "C9.jsonl").write_text(json.dumps({"text": "*[a]* one"}) + "\nnot json\n"
-                                       + json.dumps({"text": "*[b]* two"}) + "\n")
-        self.assertEqual(relay.take_held_posts("C9"), ["*[a]* one", "*[b]* two"])
-        self.assertEqual(relay.take_held_posts("C9"), [])
-        self.assertEqual(list(held.iterdir()), [])
-
+    def test_writing_from_the_app_moves_the_conversation_off_slack(self):
+        self.slack.inbox.append({"ts": "1.000000", "text": "@scout research this"})
+        self.relay.step()
+        self.bus_message("human", "scout", "use the newer data")  # typed in the hivey app
+        self.bus_message("ideas/scout", "human", "ok, rerunning")
+        self.relay.step()
+        self.assertEqual(self.slack.posted, [], "neither the app message nor the reply is posted")
+        self.now += 10
+        self.slack.inbox.append({"ts": "2.000000", "text": "@scout and now?"})
+        self.relay.step()
+        self.bus_message("ideas/scout", "human", "finished")
+        self.relay.step()
+        self.assertEqual(len(self.slack.posted), 1)
+        self.assertIn("finished", self.slack.posted[0])
 
 
 class Failures(unittest.TestCase):
@@ -355,9 +295,9 @@ class Failures(unittest.TestCase):
                 return real_history(channel, oldest)
 
             slack.history = history
-            r = relay.Relay(root, slack, hivey, "C1", "human", quiet=lambda: False,
-                            held_posts=lambda c: [], notify=notes.append)
+            r = relay.Relay(root, slack, hivey, "C1", "human", notify=notes.append)
             r.state["last_ts"] = "0"
+            r.state["human_at"] = time.time()  # the human is talking to it on Slack
             with open(bus, "a") as f:
                 f.write(json.dumps({"ev": "msg", "id": "a1", "from": "ideas/coordinator",
                                     "to": "human", "swarm": "ideas", "text": "decisions"}) + "\n")
@@ -409,6 +349,7 @@ class PlainReplies(unittest.TestCase):
             hivey = FakeHivey(bus)
             r = relay.Relay(root, slack, hivey, "C1", "human")
             r.state["last_ts"] = "0"
+            r.state["human_at"] = time.time()  # the human is talking to it on Slack
             with open(bus, "a") as f:
                 f.write(json.dumps({"ev": "msg", "id": "a1", "from": "ideas/coordinator",
                                     "to": "human", "swarm": "ideas", "text": "found 3"}) + "\n")

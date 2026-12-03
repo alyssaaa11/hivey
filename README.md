@@ -53,7 +53,6 @@ Swarms can keep working while you sleep without waking you up.
 
 - the pet and agents' spoken summaries stay silent (speech bubbles still show)
 - hivey plays no notification sounds or terminal bell
-- Slack posts are held, and when you turn it off they arrive as one catch-up message
 - agents keep working, and anything you write in Slack still reaches them
 
 Turn it off the same way, or with `hivey quiet off`.

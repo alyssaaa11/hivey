@@ -4,7 +4,7 @@ use super::*;
 pub(super) enum ClientGlobalMenuAction {
     Binding(crate::input::KeybindAction),
     WhatsNew,
-    /// hivey: quiet mode on/off (no voice, no sounds, Slack posts held)
+    /// hivey: quiet mode on/off (no voice, no sounds)
     Quiet,
     /// hivey: open the hivey desktop app (`hivey app`): chats, the agent fleet, tasks, jobs,
     /// dashboards, self-improve and the pet in its settings, all in one window

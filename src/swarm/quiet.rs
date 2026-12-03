@@ -1,7 +1,6 @@
 //! Quiet mode: one switch for a quiet night. While `~/.hivey/quiet` exists nothing is spoken
-//! (`hivey voice say`, so the pet and agents' summaries), hivey plays no notification sounds,
-//! and the Slack relay holds its posts (it sends one catch-up message when quiet mode ends).
-//! Agents keep working. Toggled by the hivey menu (quiet mode) and `hivey quiet on|off`.
+//! (`hivey voice say`, so the pet and agents' summaries), and hivey plays no notification sounds.
+//! Agents keep working (Slack gets their replies only in a conversation the user started there). Toggled by the hivey menu (quiet mode) and `hivey quiet on|off`.
 //!
 //! A daily schedule (settings → quiet, `hivey quiet schedule 22:30-7`) lives in
 //! `~/.hivey/quiet.json`: `schedule` (`{"on": true, "start": "22:30", "end": "07:00"}`, local

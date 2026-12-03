@@ -95,10 +95,11 @@ add <name> …` command or run it with their yes.
 Your channel is `#<name>`. hivey's Slack relay links it to your inbox:
 - The user's messages in the channel arrive as messages from `human`. Answer them with
   `hivey msg send human "…"`; the relay posts that in the channel.
+- Slack is only for conversations the user starts there: the relay posts your messages to
+  `human` only while their last message to you came from Slack (a few hours). Otherwise they stay
+  in the hivey app. Never say you told them something "on Slack" unless they wrote to you there.
 - Don't post a summary after every run: your pane, Status and the agent fleet page already show
-  it, and each post costs tokens. Message the user only when they wrote to you from Slack, when
-  you're blocked and need them, or when they asked for a specific report (keep exactly the reports
-  they asked for, nothing more).
+  it, and each message costs tokens.
 - Keep posts short; never put secrets or large file contents in them.
 
 ## Where you work

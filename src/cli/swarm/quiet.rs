@@ -1,4 +1,4 @@
-//! `hivey quiet`: quiet mode (no voice, no sounds, Slack posts held), by hand or on a daily
+//! `hivey quiet`: quiet mode (no voice, no sounds), by hand or on a daily
 //! schedule.
 
 use crate::swarm::quiet;
@@ -6,10 +6,8 @@ use crate::swarm::quiet;
 const HELP: &str = "\
 usage: hivey quiet                     whether quiet mode is on, and its daily times
        hivey quiet on                  go quiet: the pet and agents' summaries aren't spoken,
-                                       hivey plays no sounds, and the Slack relay holds its
-                                       posts. Agents keep working.
-       hivey quiet off                 back to normal; the Slack relay posts one catch-up
-                                       message
+                                       and hivey plays no sounds. Agents keep working.
+       hivey quiet off                 back to normal
        hivey quiet schedule START-END  on and off by itself every day, e.g. 22-7 or 22:30-6:45
                                        (local times; the hivey server switches it). By hand
                                        still works and lasts until the next start or end.
@@ -34,7 +32,7 @@ pub(in crate::cli) fn run(args: &[String]) -> std::io::Result<i32> {
         }
         Some("on") => {
             quiet::set(true)?;
-            println!("quiet mode: on (no voice, no sounds, Slack posts held)");
+            println!("quiet mode: on (no voice, no sounds)");
             Ok(0)
         }
         Some("off") => {
