@@ -196,19 +196,51 @@ fn has_claude_conversation(dir: &Path) -> bool {
     .unwrap_or(false)
 }
 
+/// An addon's pane: a plugin pane (it carries the plugin's title as its label, e.g. "slack
+/// relay"), a pane hivey marked as a script, or one recorded as an addon's. An agent must never
+/// be started in one: once the addon stops it is a bare shell in the agent's folder and looks
+/// free, and the agent then runs twice (hivey evolve 2026-11-25 #4). Pure, so it is unit-tested.
+fn is_addon_pane(pane: &Value, addon_panes: &[String]) -> bool {
+    pane["label"]
+        .as_str()
+        .is_some_and(|label| !label.trim().is_empty())
+        || pane["tokens"]["role"] == "script"
+        || pane["pane_id"]
+            .as_str()
+            .is_some_and(|id| addon_panes.iter().any(|addon| addon == id))
+}
+
+/// The pane ids the manifest records for addons.
+fn addon_pane_ids(manifest: &Value) -> Vec<String> {
+    manifest["addons"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|addon| addon["pane_id"].as_str())
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// A bare shell an agent may take: no agent, not working, and not an addon (a solo agent shares
+/// its folder with them; a restart leaves its slack relay as a bare shell there). Pure.
+fn pane_is_free(pane: &Value, addon_panes: &[String]) -> bool {
+    pane["agent"].is_null()
+        && pane["agent_status"] != "working"
+        && !is_addon_pane(pane, addon_panes)
+}
+
 /// A pane with no agent in it: the agent's recorded pane, else a shell in the swarm's space
-/// whose folder is the agent's home, else a new split.
+/// whose folder is the agent's home, else a new split. Addon panes never count.
 fn find_pane(
     recorded: Option<&str>,
     workspace: Option<&str>,
     home: &Path,
     beside: &str,
+    addon_panes: &[String],
 ) -> Result<String, String> {
-    // A bare shell: no agent, and not an addon (a solo agent shares its folder with them).
     let free = |pane: &Value| {
-        pane["agent"].is_null()
-            && pane["agent_status"] != "working"
-            && !pane["pane_id"].as_str().is_some_and(runs_a_program)
+        pane_is_free(pane, addon_panes) && !pane["pane_id"].as_str().is_some_and(runs_a_program)
     };
     if let Some(pane) = recorded.and_then(|id| api("pane.get", json!({ "pane_id": id })).ok()) {
         if free(&pane["pane"]) {
@@ -409,6 +441,7 @@ fn relaunch(request: &Request) -> Result<usize, String> {
         comms: None,
     };
 
+    let addon_panes = addon_pane_ids(&manifest);
     let mut relaunched = 0;
     for agent in targets {
         let key = agent["key"].as_str().unwrap_or_default();
@@ -433,7 +466,7 @@ fn relaunch(request: &Request) -> Result<usize, String> {
         };
         let found = match fresh_space.take() {
             Some(pane) => Ok(pane),
-            None => find_pane(recorded, workspace.as_deref(), &home, &beside),
+            None => find_pane(recorded, workspace.as_deref(), &home, &beside, &addon_panes),
         };
         let pane = match found {
             Ok(pane) => pane,
@@ -551,6 +584,13 @@ fn pane_inside(pane: &str, root: &Path) -> bool {
         })
 }
 
+/// Whether hivey sees an agent (Claude, Codex, …) in the pane.
+fn pane_has_agent(pane: &str) -> bool {
+    api("pane.get", json!({ "pane_id": pane }))
+        .ok()
+        .is_some_and(|got| !got["pane"]["agent"].is_null())
+}
+
 /// The foreground processes of a pane (empty when the pane is gone).
 fn foreground(pane: &str) -> Vec<Value> {
     api("pane.process_info", json!({ "pane_id": pane }))
@@ -637,8 +677,9 @@ fn reopen_addons(manifest: &mut Value, slug: &str, root: &Path, beside: &str) ->
         let plugin = addon["plugin"].as_str().unwrap_or("");
         let entry = addon["entrypoint"].as_str();
         foreground(pane).iter().any(|p| runs_addon(p, root, plugin, entry))
-            // A plugin kept outside a folder named after it: fall back to "runs something here".
-            || (runs_a_program(pane) && pane_inside(pane, root))
+            // A plugin kept outside a folder named after it: fall back to "runs something here",
+            // but an agent that took over the pane is not the addon (it hid a duplicate agent).
+            || (runs_a_program(pane) && pane_inside(pane, root) && !pane_has_agent(pane))
     };
     let (mut alive, dead): (Vec<Value>, Vec<Value>) = recorded.into_iter().partition(|addon| {
         addon["pane_id"]
@@ -743,6 +784,48 @@ mod tests {
         // An agent (or the hivey agent) that took over a recorded pane id is not an addon.
         let claude = json!({ "cwd": root, "cmdline": "claude --dangerously-skip-permissions" });
         assert!(!runs_addon(&claude, &root, "hivey.slack-relay", None));
+    }
+
+    #[test]
+    fn relay_pane_left_by_a_restart_is_not_free_for_an_agent() {
+        // wQ:p1Y on 2026-12-03 before claude was typed into it: the ceo slack relay, a bare shell.
+        let relay = json!({ "pane_id": "wQ:p1Y", "label": "slack relay", "agent": null,
+            "agent_status": "idle", "cwd": "/Users/alyssa/agents/ceo",
+            "tokens": { "role": "script", "solo": "1", "swarm": "ceo" } });
+        assert!(!pane_is_free(&relay, &[]));
+        let shell = json!({ "pane_id": "wQ:p1", "agent": null, "agent_status": "idle" });
+        assert!(pane_is_free(&shell, &[]));
+        let busy = json!({ "pane_id": "wQ:p2", "agent": "claude", "agent_status": "idle" });
+        assert!(!pane_is_free(&busy, &[]));
+    }
+
+    #[test]
+    fn never_counts_an_addon_pane_as_free_for_an_agent() {
+        let recorded = vec!["w1:p9".to_string()];
+        // A plugin pane carries its title as label; hivey marks addon panes as scripts.
+        assert!(is_addon_pane(
+            &json!({ "pane_id": "w1:p2", "label": "slack relay" }),
+            &[]
+        ));
+        assert!(is_addon_pane(
+            &json!({ "pane_id": "w1:p3", "tokens": { "role": "script" } }),
+            &[]
+        ));
+        // A pane recorded as an addon's, even without a label.
+        assert!(is_addon_pane(&json!({ "pane_id": "w1:p9" }), &recorded));
+        // A plain shell or a master's pane is not an addon.
+        assert!(!is_addon_pane(&json!({ "pane_id": "w1:p1" }), &recorded));
+        assert!(!is_addon_pane(
+            &json!({ "pane_id": "w1:p1", "label": "  " }),
+            &[]
+        ));
+        assert!(!is_addon_pane(
+            &json!({ "pane_id": "w1:p1", "tokens": { "role": "master" } }),
+            &[]
+        ));
+        let manifest =
+            json!({ "addons": [ { "pane_id": "w1:p9" }, { "pane_id": "" }, { "plugin": "x" } ] });
+        assert_eq!(addon_pane_ids(&manifest), recorded);
     }
 
     #[test]
