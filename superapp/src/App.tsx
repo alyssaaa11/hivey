@@ -701,8 +701,6 @@ const FLEET_VIEWS = [
   { v: "room", icon: "🛸", label: "Agents", hue: 265 },
   { v: "tasks", icon: "📋", label: "Tasks", hue: 38 },
   { v: "board", icon: "🗂️", label: "Board", hue: 200 },
-  { v: "list", icon: "📃", label: "List", hue: 170 },
-  { v: "jobs", icon: "📊", label: "Jobs", hue: 135 },
   { v: "dash", icon: "🖥️", label: "Dashboards", hue: 220 },
   { v: "evolve", icon: "🔁", label: "Self-improve", hue: 300 },
 ];

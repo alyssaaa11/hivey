@@ -26,13 +26,13 @@ const deletedChats = new Set();  // hivey app chats deleted from their card on t
 // settings saved before the rename (the page was the agent office) carry over
 const ui = JSON.parse(localStorage.getItem('hv-fleet-ship') || localStorage.getItem('hv-' + 'off' + 'ice-ship') || '{}');
 // the 3D spaceship view is switched off: its code stays, but no tab or key opens it
-const VIEWS = ['room', 'board', 'list', 'jobs', 'dash', 'evolve', 'tasks'];
+// tabs in their bar's order (keys 1-5); List and Jobs were removed
+const VIEWS = ['room', 'tasks', 'board', 'dash', 'evolve'];
 if (!VIEWS.includes(ui.view)) ui.view = 'room';
 // the Agents room has two groups now: active (running, paused, scheduled) and off (hibernated, closed)
 ui.roomTab = { running: 'active', paused: 'active', hibernated: 'off', closed: 'off' }[ui.roomTab] || ui.roomTab;
 if (!['active', 'off'].includes(ui.roomTab)) ui.roomTab = 'active';
 ui.hvSession ??= '';  // the session bar: '' every session, else only that hivey session's agents
-let health = null, healthAt = 0;  // failing scheduled jobs (pollHealth)
 // ?embed=1: shown inside another app (superapp) that has its own menu: no header, the views get the height
 const EMBED = new URLSearchParams(location.search).get('embed') === '1' && window.parent !== window;
 // ?details=<agent id>: only that agent's ⓘ Details, kept current (the hivey app shows it beside the agent's chat)
@@ -41,7 +41,7 @@ const DETAILS_ONLY = new URLSearchParams(location.search).get('details') || '';
 // agent's chat, "window" its own window (both only inside the app; in a browser they dock)
 let detailsMode = 'overlay';
 if (EMBED) document.documentElement.classList.add('embed');
-// ?view=jobs from the menu or a jobs page; only view leaves the address (embed=1 stays, so a reload after a page
+// ?view=board (any tab) from the hivey app menu; only view leaves the address (embed=1 stays, so a reload after a page
 // update or ⌘R keeps the hivey app's look without this page's own header)
 { const q = new URLSearchParams(location.search), v = q.get('view'); if (VIEWS.includes(v)) ui.view = v;
   if (v) { q.delete('view'); history.replaceState(null, '', location.pathname + (q.size ? '?' + q : '')); } }
@@ -418,25 +418,6 @@ function taskTabs(all) {
 // a scheduled task's card says what runs next instead of when you asked
 const schedLine = a => { const n = nextRuns(a); return n.length ? `⏰ ${esc(n[0].id)} · next ${esc(whenRun(n[0].t))}${n.length > 1 ? ` · +${n.length - 1}` : ''}` : ''; };
 
-let sortKey = 'status', sortDir = 1;
-function renderList() {
-  const order = { blocked: 0, working: 1, done: 2, idle: 3 };
-  const key = {
-    status: a => order[a.status] ?? 9, name: a => a.name, space: a => a.space, job: a => a.summary?.job || '',
-    context: a => -a.context_pct, advice: a => ({ compact: 0, clear: 1 }[a.summary?.advice] ?? 2), active: a => -(Date.parse(a.last_activity) || 0),
-  }[sortKey];
-  const list = agents.filter(visible).sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * sortDir; });
-  const th = (k, l) => `<th data-k="${k}">${l}${sortKey === k ? (sortDir > 0 ? ' ▲' : ' ▼') : ''}</th>`;
-  $('#list').innerHTML = `<table><thead><tr>${th('status', '')}${th('name', 'Agent')}${th('space', 'Space')}${th('job', 'Current job · says')}${th('context', 'Context')}${th('advice', 'Advice')}${th('active', 'Active')}<th></th></tr></thead><tbody>` +
-    list.map(a => { const s = a.summary || {}; return `<tr data-id="${esc(a.id)}" title="Click: open in hivey · right-click: details">
-      <td>${st(a.status).emoji}</td><td><b>${esc(a.name)}</b><div class="meta">${esc(a.cli)}${a.model ? ' · ' + esc(model(a.model)) : ''}${a.team?.length ? ' · 👥 ' + a.team.length : ''}</div></td>
-      <td>${esc(a.emoji)} ${esc(a.space)}</td><td class="j"><b>${esc(s.job)}</b><div class="meta">${esc(s.needs_you ? '✋ ' + s.needs_you : s.bubble)}</div></td>
-      <td><span style="display:flex;gap:6px;align-items:center">${ring(a.context_pct)} ${a.context ? a.context_pct + '%' : '–'}</span></td>
-      <td>${adviceBadge(a)}</td><td class="meta">${ago(a.last_activity)}</td><td><button class="iconbtn" data-act="info" style="padding:3px 8px">ⓘ</button></td></tr>`; }).join('') +
-    '</tbody></table>' + (list.length ? '' : '<div class="empty">No agent matches.</div>');
-  $('#list').querySelectorAll('th[data-k]').forEach(h => h.onclick = () => { sortDir = sortKey === h.dataset.k ? -sortDir : 1; sortKey = h.dataset.k; renderList(); });
-  wireActions($('#list'));
-}
 
 // ---------------------------------------------------------------- 3D command room
 // Agents as glowing tiles on the two walls of a 3D room (CSS perspective, real DOM: clickable,
@@ -1609,7 +1590,7 @@ const fleet = (() => {
 // ---------------------------------------------------------------- views, polling, keys
 let lastGenerated = null, refreshing = false;
 // Board, List and Dashboards each keep a backdrop of their own (the room pictures), picked top right
-const PAGE_BG_VIEWS = ['board', 'list', 'dash'];
+const PAGE_BG_VIEWS = ['board', 'dash'];
 function showPageBg() {
   const pick = $('#bgpick'), on = PAGE_BG_VIEWS.includes(ui.view) && !DETAILS_ONLY;
   pick.hidden = !on;
@@ -1641,17 +1622,14 @@ function renderAll() {
   $('#room').style.display = roomish() ? 'block' : 'none';
   renderSessBar();
   $('#board').style.display = ui.view === 'board' ? 'block' : 'none';
-  $('#list').style.display = ui.view === 'list' ? 'block' : 'none';
-  showJobs();
   showDash();
   showEvolve();
   if (ui.view === 'fleet') { fleet.build(agents.filter(visible), data.sessions); fleet.resize(); }
   if (roomish()) renderRoom();
   if (ui.view === 'board') renderBoard();
-  if (ui.view === 'list') renderList();
   if (selected) { const a = agents.find(x => x.id === selected); if (a && $('#drawer').classList.contains('open')) openDrawer(a); }
 }
-// ---------------------------------------------------------------- the session picker (Agents, Tasks, Board, List)
+// ---------------------------------------------------------------- the session picker (Agents, Tasks, Board)
 // One dropdown: every hivey session with how many of its agents are active; picking one shows only its agents.
 // "＋ New session…" asks for a name and starts it (a terminal opens on it).
 let sessEdit = null;  // the name box: { mode: 'new' }, { mode: 'rename', name } or the delete check { mode: 'delete', name }
@@ -1749,26 +1727,11 @@ function wireSess(box, redraw) {
 }
 // Board and List have no tab row of their own: the picker sits alone above them (Agents and Tasks put it in theirs)
 function renderSessBar() {
-  const bar = $('#sessbar'), on = ui.view === 'board' || ui.view === 'list';
+  const bar = $('#sessbar'), on = ui.view === 'board';
   bar.style.display = on ? '' : 'none';
   if (!on || bar.contains(document.activeElement)) return;
   bar.innerHTML = sessPicker();
   wireSess(bar, renderSessBar);
-}
-// the agent jobs pages (Map, Stats, Logs, Sessions) in a frame, loaded the first time the tab opens;
-// the server redirects /hv-jobs to the latest report or builds the first one
-function showJobs() {
-  const on = ui.view === 'jobs', frame = $('#jobsframe');
-  document.body.classList.toggle('v-jobs', on);
-  $('#jobs').style.display = on ? 'block' : 'none';
-  if (!on) return;
-  if (Date.now() - healthAt > 60000) pollHealth();
-  if (!frame.dataset.loaded) {  // an older page server has no /hv-jobs: the latest map straight away
-    frame.dataset.loaded = '1';
-    fetch('/hv-jobs', { cache: 'no-store' }).then(r => { frame.src = r.ok ? r.url : '/latest/agent-map.html'; })
-      .catch(() => { frame.src = '/latest/agent-map.html'; });
-  }
-  fitJobs();
 }
 // 🔁 Self-improve: the hivey-evolve page in a frame; /hv-evolve starts its server when needed and redirects
 function showEvolve() {
@@ -2072,51 +2035,6 @@ function wireDashForm(list) {
     saveDash(next, id ? `Saved ${entry.name}` : `Added ${entry.name}`, id || 'last', (v.deftoken || '').trim());
   };
 }
-// scheduled jobs that failed (non-zero exit) or need a check, live from the page server: a count on the
-// Jobs tab and a banner over the jobs pages (the nightly report is a day old)
-async function pollHealth() {
-  healthAt = Date.now();
-  try {
-    const r = await fetch('/hv-job-health', { cache: 'no-store' });
-    if (!r.ok) return;  // an older page server has no /hv-job-health
-    health = await r.json();
-  } catch { return; }
-  renderHealth();
-}
-function healthRow(j, soft) {
-  const err = j.error || j.words || j.status;
-  const errs = (j.errors || []).filter(e => e !== j.error);
-  return `<details class="${soft ? 'soft' : ''}"><summary><b>${soft ? '⚠️' : '❌'} ${esc(j.name)}</b>
-    <span class="m">${esc(j.status)} · ${esc(j.kind.split(' ')[0])} ${esc(j.schedule)}${j.when ? ' · ' + esc(String(j.when).replace('T', ' ')) : ''}</span>
-    <span class="e">${esc(err)}</span></summary><div class="body">
-    ${errs.length ? `<ul>${errs.map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
-    ${j.log ? `<div class="m">log: <code>${esc(j.log)}</code></div>` : '<div class="m">no log file</div>'}
-    ${j.tail?.length ? `<pre>${esc(j.tail.join('\n'))}</pre>` : ''}</div></details>`;
-}
-function renderHealth() {
-  const btn = document.querySelector('#views button[data-v="jobs"]'), box = $('#jobhealth');
-  if (!btn || !box || !health) return;
-  const failed = health.failed || [], check = health.check || [];
-  btn.innerHTML = '📊 Jobs' + (failed.length ? `<span class="jbad" title="${failed.length} scheduled job(s) failed on their last run">${failed.length}</span>`
-    : check.length ? `<span class="jbad soft" title="${check.length} scheduled job(s) need a check">${check.length}</span>` : '');
-  const at = health.checked ? new Date(health.checked).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-  box.classList.toggle('ok', health.ok && !failed.length && !check.length);
-  if (!health.ok) box.innerHTML = `<span class="err">Could not check the scheduled jobs: ${esc(health.error || '?')}</span>`;
-  else if (!failed.length && !check.length) box.innerHTML = `✅ All ${health.total} scheduled jobs ran cleanly · checked ${at}`;
-  else box.innerHTML =
-    (failed.length ? `<h4>❌ ${failed.length} scheduled job${failed.length === 1 ? '' : 's'} failed on the last run <span class="m" style="font-weight:400;color:var(--muted)">· checked ${at} · click one for its errors and log</span></h4>` + failed.map(j => healthRow(j, false)).join('') : '') +
-    (check.length ? `<details style="border:0;background:none"><summary><h4 class="soft" style="margin:6px 0 0">⚠️ ${check.length} more to check (not loaded, missed a run, or errors in the log but exited ok)</h4></summary>` + check.map(j => healthRow(j, true)).join('') + '</details>' : '');
-  fitJobs();
-}
-pollHealth();
-setInterval(pollHealth, 5 * 60 * 1000);
-function fitJobs() {
-  const frame = $('#jobsframe');
-  if (ui.view === 'jobs') frame.style.height = Math.max(420, innerHeight - frame.getBoundingClientRect().top) + 'px';
-}
-addEventListener('resize', fitJobs);
-// the health banner grows and shrinks (opening "more to check", a new poll): refit the jobs frame under it
-if (window.ResizeObserver) new ResizeObserver(fitJobs).observe($('#jobhealth'));
 let pageRev = null;
 async function poll() {
   try {
@@ -2226,7 +2144,7 @@ addEventListener('keydown', e => {
   if (e.target.matches('input, textarea, select')) { if (e.key === 'Escape') { e.target.value = ''; e.target.blur(); renderAll(); } return; }
   if (e.key === '/') { e.preventDefault(); $('#q').focus(); }
   else if (e.key === 'Escape') closeDrawer();
-  else if (e.key >= '1' && e.key <= '7') { ui.view = VIEWS[+e.key - 1]; save(); renderAll(); }
+  else if (e.key >= '1' && e.key <= String(VIEWS.length)) { ui.view = VIEWS[+e.key - 1]; save(); renderAll(); }
   else if (e.key === 'r') refreshNow();
   else if (e.key === 'f') fleet.fit();
   else if (e.key === 't') toggleStyle();

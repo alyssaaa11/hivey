@@ -159,34 +159,9 @@ main{position:relative}
 .actions button.arm{border-color:var(--block);color:var(--block)}
 .actions button.primary{border-color:rgba(245,184,61,.6)}
 .actions button:disabled{opacity:.35;cursor:not-allowed}
-/* ---------- list ---------- */
-#jobs{display:none;background:#fff}
-#jobs iframe{display:block;width:100%;height:calc(100vh - 70px);border:0}
-body.v-jobs .search{visibility:hidden}
 #evolve{background:#f3f7f5}
 body.v-evolve .search{visibility:hidden}
 body.v-evolve #inbox{display:none}
-/* failing scheduled jobs, live from /hv-job-health: a banner over the jobs pages and a count on the tab */
-#jobhealth{background:var(--bg);color:var(--text);padding:10px 18px;border-bottom:1px solid var(--line);max-height:46vh;overflow:auto}
-#jobhealth:empty{display:none}
-#jobhealth.ok{padding:6px 18px;color:var(--muted);font-size:12.5px}
-#jobhealth h4{margin:0 0 6px;font-size:14px;color:var(--block)}
-#jobhealth h4.soft{color:var(--honey);margin-top:10px}
-#jobhealth details{border:1px solid rgba(251,113,133,.35);background:rgba(251,113,133,.07);border-radius:10px;margin:5px 0;font-size:12.5px}
-#jobhealth details.soft{border-color:rgba(245,184,61,.3);background:rgba(245,184,61,.05)}
-#jobhealth summary{cursor:pointer;padding:6px 10px;list-style:none;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
-#jobhealth summary::-webkit-details-marker{display:none}
-#jobhealth summary b{white-space:nowrap}
-#jobhealth summary .m{color:var(--muted);white-space:nowrap}
-#jobhealth summary .e{color:#fecdd3;word-break:break-word}
-#jobhealth details.soft summary .e{color:#fde68a}
-#jobhealth .body{padding:0 10px 9px}
-#jobhealth ul{margin:4px 0;padding-left:18px;color:#fecdd3}
-#jobhealth pre{background:#0a0e15;border:1px solid var(--line);border-radius:8px;padding:8px;font:11px/1.35 ui-monospace,Menlo,monospace;
-  white-space:pre-wrap;max-height:220px;overflow:auto;color:#c9d4e3;margin:6px 0 0}
-#views .jbad{margin-left:5px;padding:0 6px;border-radius:999px;background:var(--block);color:#1b0b10;font-size:11px;font-weight:700}
-#views .jbad.soft{background:var(--honey)}
-#list{display:none;padding:12px 18px 40px}
 /* ---------- dashboards: the list on the left, the one you pick in a frame on the right ---------- */
 #dash{display:none;height:calc(100vh - 58px)}
 #dash.on{display:flex}
@@ -561,7 +536,6 @@ body.details-only #drawer .x,body.details-only #drawer [data-act="info"]{display
 /* ?embed=1 (inside superapp, which has its own menu): no header, the views take its height too */
 .embed header{display:none}
 .embed #fleet{height:100vh}
-.embed #jobs iframe{height:100vh}
 .embed #dash{height:100vh}
 .embed .scene{min-height:calc(100vh - 96px)}
 .embed .rig{min-height:calc(100vh - 98px)}
@@ -576,12 +550,10 @@ body.details-only #drawer .x,body.details-only #drawer [data-act="info"]{display
   <input class="search" id="q" placeholder="Search agents, jobs…  ( / )" autocomplete="off">
   <div class="seg" id="views">
     <button data-v="room" title="Every agent in a 3D room: agents on the walls, the one you pick in the middle (1)">🛸 Agents</button>
-    <button data-v="tasks" title="The tasks you started, as cards in the room: what each is about, which agent does it, and where it stands, paused ones too (7)">📋 Tasks</button>
-    <button data-v="board" title="Cards by what needs you (2)">▦ Board</button>
-    <button data-v="list" title="One row per agent, for hundreds (3)">☰ List</button>
-    <button data-v="jobs" title="Agent jobs: scheduled and background jobs, their map, spend, logs and sessions (4)">📊 Jobs</button>
-    <button data-v="dash" title="Dashboards your agents keep: one place to open them all (5)">🖥 Dashboards</button>
-    <button data-v="evolve" title="Self-improve: what should change in how we work, and whether hivey is learning (6)">🔁 Self-improve</button>
+    <button data-v="tasks" title="The tasks you started, as cards in the room: what each is about, which agent does it, and where it stands, paused ones too (2)">📋 Tasks</button>
+    <button data-v="board" title="Cards by what needs you (3)">▦ Board</button>
+    <button data-v="dash" title="Dashboards your agents keep: one place to open them all (4)">🖥 Dashboards</button>
+    <button data-v="evolve" title="Self-improve: what should change in how we work, and whether hivey is learning (5)">🔁 Self-improve</button>
   </div>
   <button class="iconbtn" id="music" title="Background music on/off (m)">🔇</button>
   <button class="iconbtn" id="refresh" title="Refresh now (r): status, terminals, context and tasks in about a second, then new Haiku summaries. The automatic updates never use the model">⟳</button>
@@ -640,10 +612,8 @@ body.details-only #drawer .x,body.details-only #drawer [data-act="info"]{display
   </section>
   <section id="room"></section>
   <section id="board"></section>
-  <section id="list"></section>
   <section id="dash"></section>
   <section id="evolve" style="display:none"><iframe id="evolveframe" title="Self-improve" style="width:100%;border:0;display:block"></iframe></section>
-  <section id="jobs"><div id="jobhealth"></div><iframe id="jobsframe" title="Agent jobs"></iframe></section>
 </main>
 <aside id="drawer"></aside>
 <div id="tip"></div>
