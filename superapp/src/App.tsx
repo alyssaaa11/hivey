@@ -1026,12 +1026,12 @@ function FleetSettingsCards({ onDetailsMode }: { onDetailsMode: (m: string) => v
       </div>
       <div className="settings-card">
         <h2>🖥️ Agent terminals</h2>
-        <p className="muted small">What 🖥️ Terminal on an agent's card opens (only that agent in a new window, or hivey with all your agents, on it), and the Terminal profile its window uses, from the profiles installed in Terminal. Windows already open change too.</p>
+        <p className="muted small">What 🖥️ Terminal on an agent's card opens (hivey on the agent's own pane, in the window already showing its session or a new one; or only that agent in a new window), and the Terminal profile its window uses, from the profiles installed in Terminal. Windows already open change too.</p>
         <label className="set-row">
           <span>Opens</span>
-          <select value={cur?.term_open_mode ?? "attach"} disabled={!cur} onChange={(e) => set({ term_open_mode: e.target.value })}>
+          <select value={cur?.term_open_mode ?? "hivey"} disabled={!cur} onChange={(e) => set({ term_open_mode: e.target.value })}>
+            <option value="hivey">hivey (its session), on the agent's pane</option>
             <option value="attach">only the agent, in a new window</option>
-            <option value="hivey">hivey (all agents), on the agent</option>
           </select>
         </label>
         <label className="set-row">

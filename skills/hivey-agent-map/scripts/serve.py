@@ -383,20 +383,21 @@ def profile_args(name: str) -> list[str]:
 
 
 def term_open_for(name: str) -> str:
-    """How an agent's 🖥️ Terminal opens: "attach" (only this agent, in a window of its own) or "hivey" (the
-    hivey workspace on it): its own choice in term_open, else term_open_mode (default "attach")."""
+    """How an agent's 🖥️ Terminal opens: "hivey" (its hivey session in a terminal, on the agent's pane: the
+    window already showing that session, else a new one) or "attach" (only this agent, in a window of its
+    own): its own choice in term_open, else term_open_mode (default "hivey")."""
     cur = fleet_settings()
     own = (cur.get("term_open") or {}).get(name)
     if own in ("attach", "hivey"):
         return own
-    return "hivey" if cur.get("term_open_mode") == "hivey" else "attach"
+    return "attach" if cur.get("term_open_mode") == "attach" else "hivey"
 
 
 def term_settings(cur: dict) -> dict:
     """⚙ Terminal profiles for the pages: the mode, the installed profiles and each agent's profile."""
     return {"details_mode": cur.get("details_mode") if cur.get("details_mode") in ("docked", "chat", "window") else "overlay",
             "term_mode": cur.get("term_mode") or "auto", "term_profiles_list": term_profiles(),
-            "term_open_mode": "hivey" if cur.get("term_open_mode") == "hivey" else "attach",
+            "term_open_mode": "attach" if cur.get("term_open_mode") == "attach" else "hivey",
             "term_agents": [{"name": n, "own": (cur.get("term_profiles") or {}).get(n, ""), "profile": term_profile_for(n) or "",
                              "open_own": (cur.get("term_open") or {}).get(n, ""), "open": term_open_for(n)}
                             for n in agent_names()]}
@@ -1073,6 +1074,8 @@ def fleet_action(desk_id: str, action: str, session: str = "", path: str = "", t
         return False, f"session {desk.get('hv_session')} is stopped; open it first"
     if action == "new-session":
         return new_session(exe, sock, desk)
+    if action == "terminal" and term_open_for(str(desk.get("name") or "")) == "hivey":
+        action = "focus"  # this agent's 🖥️ Terminal opens hivey (its session) on its pane, like ↗ Open
     if action == "focus":
         if desk.get("hibernated"):  # hivey stopped it while idle: resume its conversation in its pane
             hv(exe, sock, "hibernate", "wake", pane, timeout=20)
@@ -1083,8 +1086,6 @@ def fleet_action(desk_id: str, action: str, session: str = "", path: str = "", t
         where = desk.get("hv_session") or "default"
         return True, {"opened": f"opened in a new terminal on session {where}",
                       "raised": "opened in hivey"}.get(how, "focused in hivey (bring its terminal forward yourself)")
-    if action == "terminal" and term_open_for(str(desk.get("name") or "")) == "hivey":
-        action = "focus"  # this agent's 🖥️ Terminal opens hivey (the whole workspace) on it, like ↗ Open
     if action == "terminal":  # 🖥️ Terminal: only this agent, in a window of its own
         if desk.get("hibernated"):
             hv(exe, sock, "hibernate", "wake", pane, timeout=20)
