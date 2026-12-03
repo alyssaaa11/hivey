@@ -430,7 +430,7 @@ function renderList() {
 // any browser). Click a tile: that agent stands on the pedestal in the middle with its summary,
 // jobs and actions; click it again (or the empty floor) and the pedestal is empty. Three rooms:
 // running (working, needs you, just finished), paused (idle) and closed (session stopped).
-let roomPick = null, roomShown = null, roomChat = null, chatTimer = null, voice = null;
+let roomPick = null, roomShown = null, voice = null;
 ui.voice ??= true;
 const PARTS = Array.from({ length: 16 }, (_, i) => `<i style="left:${(i * 37) % 100}%;--d:${3 + (i * 7) % 4}s;--w:${(i * 0.53) % 4}s"></i>`).join('');
 // the room's tabs, with the legend shown when you hover each one
@@ -552,7 +552,7 @@ function roomStage(a, task = null) {
         <button data-say="change" title="Tell it what to do instead (opens the chat)">✏️ Change</button></div>` : ''}
       ${autoBlock(a)}
       ${actionButtons(a)}
-      <div class="talk">${a.asleep ? '' : `<button data-chat title="Chat with it: its live terminal and a message box at the bottom">💬 Chat</button>`}
+      <div class="talk">${a.asleep ? '' : `<button data-chat title="Chat with it in the hivey app (in a browser: its terminal)">💬 Chat</button>`}
         ${a.superapp ? '' : `<button data-term title="Its terminal: only this agent in a new window, or hivey on it (choose per agent in the hivey app's Settings)">🖥️ Terminal</button>`}
         <button data-voice title="Hear what it wants (local Kokoro voice)">🔊 Say it</button></div>
     </div></div>`;
@@ -568,64 +568,16 @@ async function decide(a, yes, btn) {
   btn.disabled = true; btn.textContent = yes ? '✅ Approving…' : '✋ Denying…';
   const j = await fleetCall(a, yes ? 'approve' : 'deny');
   toast(j.ok ? `${a.name}: ${j.message}` : `${a.name}: ${j.message}`);
-  if (j.ok) { btn.textContent = yes ? '✅ Approved' : '✋ Denied'; if (roomChat === a.id) chatRead(); }
+  if (j.ok) btn.textContent = yes ? '✅ Approved' : '✋ Denied';
   else { btn.disabled = false; btn.textContent = yes ? '✅ Approve' : '✋ Deny'; }
 }
+// 💬 Chat opens the hivey app's rich chat. Outside the app (a browser) there is no chat here any more:
+// it opens the agent's terminal instead (the old terminal console with a message box is gone).
 function openChat(a) {
   if (openInApp(a)) return;
   if (a.superapp) { toast(`${a.name} is a hivey app chat: open it in the hivey app`); return; }  // it has no terminal to show
-  roomChat = a.id;
-  renderChat();
-  setTimeout(() => $('#chatin')?.focus(), 50);
-}
-function closeChat() { roomChat = null; clearInterval(chatTimer); chatTimer = null; renderChat(); }
-const roomish = () => ui.view === 'room' || ui.view === 'tasks';  // both draw the 3D room
-function renderChat() {
-  let dock = $('#chatdock');
-  const a = agents.find(x => x.id === roomChat);
-  $('#room').classList.toggle('chatting', !!a && roomish());
-  if (!a || !roomish()) { dock?.remove(); clearInterval(chatTimer); chatTimer = null; return; }
-  if (!dock || dock.dataset.id !== a.id) {
-    dock?.remove();
-    dock = document.createElement('div');
-    dock.id = 'chatdock'; dock.dataset.id = a.id; dock.className = tone(a);
-    dock.innerHTML = `<div class="console">
-      <div class="chead"><span class="dots"><i></i><i></i><i></i></span><b>${esc(a.emoji)} ${esc(a.name)}</b><span class="cst" id="chatst">${esc(toneLabel(a))}</span>
-        ${tone(a) === 'needs' ? '<button class="cyes" data-say="approve" title="Approve what it waits for">✅ Approve</button><button class="cno" data-say="deny" title="Deny it">✋ Deny</button>' : ''}
-        <button class="cx" title="Open its terminal in hivey">↗</button><button class="cclose" title="Close the chat (Esc)">✕</button></div>
-      <pre class="term" id="chatterm">${esc(a.screen || '')}</pre>
-      <form class="cin"><span class="pr">❯</span><input id="chatin" autocomplete="off" placeholder="Message ${esc(a.name)}… (Enter sends)" maxlength="4000"><button type="submit">Send</button></form></div>`;
-    $('#room').appendChild(dock);
-    dock.querySelector('.cclose').onclick = closeChat;
-    dock.querySelector('.cx').onclick = () => act(a, 'focus');
-    dock.querySelectorAll('[data-say]').forEach(b => b.onclick = () => decide(a, b.dataset.say === 'approve', b));
-    dock.querySelector('form').onsubmit = async e => {
-      e.preventDefault();
-      const inp = $('#chatin'), text = inp.value.trim();
-      if (!text) return;
-      inp.disabled = true;
-      const j = await fleetCall(a, 'send', { text });
-      inp.disabled = false;
-      if (j.ok) { inp.value = ''; chatRead(); setTimeout(chatRead, 1500); } else toast(`${a.name}: ${j.message}`);
-      inp.focus();
-    };
-    const term = dock.querySelector('.term'); term.scrollTop = term.scrollHeight;
-    clearInterval(chatTimer);
-    chatRead();
-    chatTimer = setInterval(chatRead, 2000);
-  }
-}
-async function chatRead() {
-  const a = agents.find(x => x.id === roomChat);
-  if (!a || document.hidden) return;
-  const j = await fleetCall(a, 'read');
-  const term = $('#chatterm');
-  if (!term || !j.ok || !j.message?.screen) return;
-  const atEnd = term.scrollTop + term.clientHeight >= term.scrollHeight - 8;
-  term.textContent = j.message.screen;
-  if (atEnd) term.scrollTop = term.scrollHeight;
-  const st = $('#chatst');
-  if (st && j.message.status) st.textContent = { working: 'Working', blocked: 'Waiting on you', idle: 'Ready', done: 'Done' }[j.message.status] || j.message.status;
+  toast(`${a.name}: chats open in the hivey app; showing its terminal`);
+  act(a, 'focus');
 }
 async function sayIt(a, force) {
   if (!force && !ui.voice) return;
@@ -745,8 +697,6 @@ function renderRoom() {
   groups.filter(g => !spotOf(g)).forEach(g => { if (nl <= nr) { left.push(g); nl += g.length; } else { right.push(g); nr += g.length; } });
   const pick = here.find(a => a.id === roomPick);
   const room = $('#room');
-  const typed = $('#chatin')?.value;  // a refresh must not lose what you are typing
-  room.querySelector('#chatdock')?.remove();
   room.innerHTML = `<div class="rtabs">${tasksMode ? taskTabs(tasks) : ROOM_TABS.map(([k, label, tip]) =>
       `<button data-rtab="${k}" class="${ui.roomTab === k ? 'on' : ''}" data-tip="${esc(tip)}">${label} <b>${counts[k]}</b></button>`).join('')}
       ${!tasksMode && Object.keys(ui.spots || {}).length ? '<button data-unpin class="vt" title="Forget where you dragged the cards: every card goes back to its automatic place">↺ Auto layout</button>' : ''}
@@ -767,11 +717,6 @@ function renderRoom() {
   if (pick && roomShown !== pick.id) sayIt(pick);
   if (!pick) voice?.pause();
   roomShown = pick ? pick.id : null;
-  if (roomChat) {
-    const had = $('#chatdock'); if (had) had.remove();
-    renderChat();
-    if (typed) { const i = $('#chatin'); if (i) i.value = typed; }
-  }
   const scene = room.querySelector('.scene');
   const view = () => {
     scene.style.setProperty('--rx', (roomTilt.x + roomView.pitch).toFixed(2) + 'deg');
@@ -851,7 +796,7 @@ function wireRoomStage(el) {
     if (e.target.closest('[data-open]')) return act(a, 'focus');  // the agent's picture opens its terminal
     const d = e.target.closest('button[data-say]');
     if (d) return d.dataset.say === 'change' ? openChat(a) : decide(a, d.dataset.say === 'approve', d);
-    if (e.target.closest('button[data-chat]')) return roomChat === a.id ? closeChat() : openChat(a);
+    if (e.target.closest('button[data-chat]')) return openChat(a);
     if (e.target.closest('button[data-term]')) return act(a, 'terminal');
     if (e.target.closest('button[data-voice]')) return sayIt(a, true);
     if (e.target.closest('[data-auto-open]')) { autoOpen = a.id; autoGoal = ''; return renderRoom(); }
@@ -2077,10 +2022,9 @@ $('#q').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTime
 addEventListener('keydown', e => {
   // ⌘R / Ctrl+R: reload the page, which reads every terminal again right away (like opening it)
   if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'r') { e.preventDefault(); location.reload(); return; }
-  if (e.target.id === 'chatin' && e.key === 'Escape') return closeChat();
   if (e.target.matches('input, textarea, select')) { if (e.key === 'Escape') { e.target.value = ''; e.target.blur(); renderAll(); } return; }
   if (e.key === '/') { e.preventDefault(); $('#q').focus(); }
-  else if (e.key === 'Escape') { if (roomChat) closeChat(); else closeDrawer(); }
+  else if (e.key === 'Escape') closeDrawer();
   else if (e.key >= '1' && e.key <= '7') { ui.view = VIEWS[+e.key - 1]; save(); renderAll(); }
   else if (e.key === 'r') refreshNow();
   else if (e.key === 'f') fleet.fit();
