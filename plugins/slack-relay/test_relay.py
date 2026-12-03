@@ -178,7 +178,7 @@ class RoundTrip(unittest.TestCase):
             r.state["last_ts"] = "0"
             slack.inbox.append({"ts": "1.000000", "text": "@scout find 3 competitors"})
             r.step()
-            self.assertEqual(hivey.sent, [("scout", "@scout find 3 competitors", "human")])
+            self.assertEqual(hivey.sent, [("scout", "(on Slack) @scout find 3 competitors", "human")])
             self.assertEqual(slack.posted, [], "a message from Slack is not echoed back")
             # An agent answers the human on the bus: mirrored once, and the mirror post
             # coming back through history is not re-injected. Its message to the master
@@ -383,4 +383,4 @@ class PlainReplies(unittest.TestCase):
             r.state["last_ts"] = "0"
             slack.inbox.append({"ts": "1.000000", "user": "U_HUMAN", "text": "how is it going?"})
             r.step()
-            self.assertEqual(hivey.sent, [("coordinator", "how is it going?", "human")])
+            self.assertEqual(hivey.sent, [("coordinator", "(on Slack) how is it going?", "human")])

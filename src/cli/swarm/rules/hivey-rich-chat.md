@@ -15,6 +15,8 @@ the user one-click answers:
 - **For a yes-or-no decision**, end with the direct question: `Should I push the fix?` It gets Yes / No buttons.
 - Tables, Mermaid diagrams and charts render too; use them when they say it faster than prose.
 - **Messages to the user** (`hivey msg send human "…"`) follow the same shape: the app shows them in
-  your chat with the same buttons. They reach Slack only while the user is talking to you there
-  (their last message came from Slack): never start a Slack conversation, the user does.
+  your chat with the same buttons. They reach Slack only while the user is talking to you there:
+  their messages written in Slack start with `(on Slack)`. A message from `human` without it was
+  typed in the hivey app, and your reply shows only there. Never say you sent something "on Slack"
+  unless their last message started with `(on Slack)`; never start a Slack conversation, the user does.
 - Keep the `DONE: <3 words max>` line last when your instructions ask for it; it shows as a status chip.

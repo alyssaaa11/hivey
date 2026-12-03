@@ -56,6 +56,7 @@ ROLE_EMOJI = {"master": "🧭", "critic": "🧐", "script": "⚙️"}
 FIXED_EMOJI = {"human": "👤", "hivey": "🐝"}
 PALETTE = ["🦊", "🐙", "🦉", "🦦", "🦄", "🐬", "🦖", "🐢", "🦜", "🐳", "🦋", "🐧"]
 KEEP_GUARDS = 500  # echo-guard ids/timestamps remembered
+SLACK_TAG = "(on Slack)"  # starts every message the human wrote in Slack, as the agent receives it
 SLACK_OPEN_HOURS = 3  # how long after the human's last Slack message replies still go to Slack
 POLL_FALLBACK = 60  # seconds between history polls while the socket hub is down
 HUB_ROUND = 2  # seconds between rounds while the socket hub delivers (local file reads only)
@@ -411,6 +412,9 @@ class Relay:
             sender, body, targets = parse_slack(msg.get("text", ""), manifest)
             if sender == "human" and targets:
                 self.state["human_at"] = self.clock()
+            # the agent can tell your Slack messages from the app's: only these get Slack replies
+            if sender == "human":
+                body = f"{SLACK_TAG} {body}"
             for target in targets:
                 try:
                     ids = self.hivey.send(target, body, sender)
