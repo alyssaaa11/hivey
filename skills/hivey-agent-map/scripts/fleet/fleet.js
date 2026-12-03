@@ -431,6 +431,19 @@ function renderList() {
 // jobs and actions; click it again (or the empty floor) and the pedestal is empty. Three rooms:
 // running (working, needs you, just finished), paused (idle) and closed (session stopped).
 let roomPick = null, roomShown = null, voice = null;
+// ⌘← / ⌘→ on Agents and Tasks: bring the card beside the one in the middle there instead (left wall, then
+// right wall; each wall row by row, left to right as they look on screen). Nothing picked: the first or last.
+function stepRoom(dir) {
+  const room = $('#room');
+  const tiles = ['left', 'right'].flatMap(w => [...room.querySelectorAll(`.wall[data-wall="${w}"] [data-pick]`)]
+    .map(b => ({ id: b.dataset.pick, r: b.getBoundingClientRect() }))
+    .sort((x, y) => Math.abs(x.r.top - y.r.top) > x.r.height / 2 ? x.r.top - y.r.top : x.r.left - y.r.left));
+  if (!tiles.length) return;
+  const i = tiles.findIndex(t => t.id === roomPick);
+  const next = i < 0 ? (dir > 0 ? 0 : tiles.length - 1) : (i + dir + tiles.length) % tiles.length;
+  roomPick = tiles[next].id;
+  renderRoom();
+}
 ui.voice ??= true;
 const PARTS = Array.from({ length: 16 }, (_, i) => `<i style="left:${(i * 37) % 100}%;--d:${3 + (i * 7) % 4}s;--w:${(i * 0.53) % 4}s"></i>`).join('');
 // the room's tabs, with the legend shown when you hover each one
@@ -713,7 +726,7 @@ function renderRoom() {
         <div class="wall right" data-wall="right">${right.map(cluster).join('')}</div>
       </div>
       ${here.length ? '' : `<div class="nobody">${tasksMode ? `Nothing you started in the last ${taskDays === 1 ? '24 hours' : taskDays + ' days'}. Try 3 or 7 days.` : `No ${ui.roomTab} agents`}</div>`}
-      <div class="rhint">${tasksMode ? 'click a task to see it in the middle · double-click to open its agent in hivey · drag' : 'drag a card to pin it on a wall · drag'} elsewhere to look around · wheel to move closer · double-click the floor to reset · ⌘R refreshes</div>
+      <div class="rhint">${tasksMode ? 'click a task to see it in the middle · double-click to open its agent in hivey · drag' : 'drag a card to pin it on a wall · drag'} elsewhere to look around · wheel to move closer · double-click the floor to reset · ⌘← ⌘→ next card · ⌘R refreshes</div>
     </div>`;
   if (pick && roomShown !== pick.id) sayIt(pick);
   if (!pick) voice?.pause();
@@ -2023,6 +2036,9 @@ $('#q').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTime
 addEventListener('keydown', e => {
   // ⌘R / Ctrl+R: reload the page, which reads every terminal again right away (like opening it)
   if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'r') { e.preventDefault(); location.reload(); return; }
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && roomish() && !e.target.matches('input, textarea, select')) {
+    e.preventDefault(); stepRoom(e.key === 'ArrowRight' ? 1 : -1); return;
+  }
   if (e.target.matches('input, textarea, select')) { if (e.key === 'Escape') { e.target.value = ''; e.target.blur(); renderAll(); } return; }
   if (e.key === '/') { e.preventDefault(); $('#q').focus(); }
   else if (e.key === 'Escape') closeDrawer();
