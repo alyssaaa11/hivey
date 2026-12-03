@@ -807,7 +807,7 @@ def new_session(exe: str, sock: str | None, desk: dict) -> tuple[bool, str]:
     kind = str(desk.get("cli_id") or "")
     if kind not in NEW_SESSION_ARGS:
         return False, f"a new {desk.get('cli') or kind} session can't be started from here; start it in hivey"
-    folder = os.path.expanduser(desk.get("folder") or "")
+    folder = os.path.expanduser(desk.get("folder") or desk.get("cwd") or "")
     if not folder or not os.path.isdir(folder):
         return False, "could not tell which folder it works in"
     target = str(desk.get("pane") or "")

@@ -46,11 +46,16 @@ fn newest_jsonl(dir: &Path) -> Option<String> {
 
 /// Lines appended since `offset` to the newest log. On a new file (or a first call) it returns
 /// only the last `tail` complete lines and `reset: true`.
-/// `want` names a session's own log (`<session id>.jsonl`); without it, or when that file is
-/// missing, the newest log in `dir` is read.
+/// `want` names a session's own log (`<session id>.jsonl`); while that file is missing it reads
+/// nothing (it shows once written). Without a session, the newest log in `dir` is read.
 pub fn read_new(dir: &Path, want: Option<&str>, file: Option<&str>, offset: u64, tail: usize) -> Result<Chunk, String> {
-    let wanted = want.map(|w| format!("{w}.jsonl")).filter(|n| dir.join(n).is_file());
-    let Some(name) = wanted.or_else(|| newest_jsonl(dir)) else {
+    // A known session reads only its own log. A fresh one (a ＋ pane beside an agent in the same folder)
+    // has none until its first message: it stays empty, as any other log there is another conversation.
+    let name = match want {
+        Some(w) => Some(format!("{w}.jsonl")).filter(|n| dir.join(n).is_file()),
+        None => newest_jsonl(dir),
+    };
+    let Some(name) = name else {
         return Ok(Chunk { file: None, offset: 0, reset: true, lines: vec![] });
     };
     let path = dir.join(&name);
@@ -109,7 +114,9 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(dir.join("new.jsonl"), "{\"s\":\"new\"}\n").unwrap();
         assert_eq!(read_new(&dir, Some("old"), None, 0, 10).unwrap().file.as_deref(), Some("old.jsonl"));
-        assert_eq!(read_new(&dir, Some("gone"), None, 0, 10).unwrap().file.as_deref(), Some("new.jsonl"));
+        // a session without its log yet reads nothing (not the newest, another conversation)
+        assert_eq!(read_new(&dir, Some("fresh"), None, 0, 10).unwrap().file, None);
+        assert_eq!(read_new(&dir, None, None, 0, 10).unwrap().file.as_deref(), Some("new.jsonl"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

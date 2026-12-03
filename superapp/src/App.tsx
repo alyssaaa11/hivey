@@ -206,7 +206,7 @@ function AgentView({ a, detailsMode, openDetails, onMoved }: { a: AgentChat; det
     let stop = false;
     const tick = async () => {
       try {
-        // This chat's own session log when hivey knows it, else the folder's newest log.
+        // This chat's own session log when hivey knows it (none yet: empty), else the folder's newest log.
         const r = await api.agentTranscript(a.cwd, a.session, pos.current.file, pos.current.offset);
         if (stop) return;
         pos.current = { file: r.file, offset: r.offset };
