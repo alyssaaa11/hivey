@@ -139,6 +139,19 @@ function BusNote({ m }: { m: BusMessage }) {
   );
 }
 
+/** A compaction: one divider line; click it to read the summary the agent carries on from. */
+function CompactNote({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="compact-note">
+      <button onClick={() => setOpen((x) => !x)} title={open ? "Hide the summary" : "Show the summary it carries on from"}>
+        🗜 Conversation compacted · it carries on from a summary {open ? "▴" : "▾"}
+      </button>
+      {open && <div className="compact-body"><Markdown text={text} /></div>}
+    </div>
+  );
+}
+
 /** One-click answers under the agent's last message: what it asked you to reply, its options, or yes / no. */
 function QuickReplies({ text, onReply }: { text: string; onReply: (t: string) => void }) {
   const [sent, setSent] = useState<string | null>(null);
@@ -164,6 +177,7 @@ export function Conversation({ messages, label, onReply }: { messages: Msg[]; la
     <>
       {all.map((t, ti) => {
         const first = t[0];
+        if (first.compact) return <CompactNote key={first.id} text={first.blocks.map((b) => (b.kind === "text" ? b.text : "")).join("\n\n")} />;
         if (first.role === "user") {
           const text = first.blocks.map((b) => (b.kind === "text" ? b.text : "")).join("\n\n");
           const bus = parseBus(text);

@@ -47,6 +47,18 @@ describe("stream-json", () => {
   });
 });
 
+describe("compaction", () => {
+  it("shows Claude Code's summary as a compact note, not as your prompt", () => {
+    const ev = { type: "user", isCompactSummary: true, uuid: "u1", message: { role: "user", content: "This session is being continued from a previous conversation that ran out of context.\n\nSummary: ..." } };
+    const chat = applyEvent(empty, ev);
+    expect(chat.messages).toHaveLength(1);
+    expect(chat.messages[0].compact).toBe(true);
+    const plain = applyEvent(empty, { type: "user", uuid: "u2", message: { role: "user", content: [{ type: "text", text: "This session is being continued from a previous conversation. Summary" }] } });
+    expect(plain.messages[0].compact).toBe(true);
+    expect(applyEvent(empty, { type: "user", uuid: "u3", message: { role: "user", content: "hello" } }).messages[0].compact).toBeUndefined();
+  });
+});
+
 describe("media", () => {
   it("finds local and remote media", () => {
     const refs = findMedia("Saved to /Users/a/out/clip.mp4.\nAlso ~/x/s.wav and https://e.com/p.png?x=1 and `/tmp/d.pdf`");

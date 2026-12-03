@@ -10,6 +10,8 @@ export interface Msg {
   id: string;
   role: "user" | "assistant";
   blocks: Block[];
+  /** Claude Code's summary after a compaction (/compact or auto-compact): shown as a divider, not as your prompt. */
+  compact?: boolean;
   streaming?: boolean;
   /** Built from partial stream events; later full `assistant` events only fill in tool inputs. */
   streamed?: boolean;
@@ -142,6 +144,19 @@ export function toolResultText(content: Any): string {
     .join("\n");
 }
 
+const COMPACT_LEAD = "This session is being continued from a previous conversation";
+
+function summaryText(content: Any): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((c: Any) => (c?.type === "text" ? c.text : "")).filter(Boolean).join("\n\n");
+}
+
+/** The summary Claude Code writes into the log after compacting a conversation. */
+export function isCompactSummary(ev: Any): boolean {
+  return !!ev?.isCompactSummary || summaryText(ev?.message?.content).trimStart().startsWith(COMPACT_LEAD);
+}
+
 /** Removes Claude Code's injected wrappers from a user prompt; empty means "don't show it". */
 export function cleanUserText(t: string): string {
   return t
@@ -252,6 +267,10 @@ export function applyEvent(chat: Chat, ev: Any): Chat {
     case "user": {
       if (ev.isMeta) return next;
       const content = ev.message?.content;
+      if (isCompactSummary(ev)) {
+        messages.push({ id: ev.uuid ?? localId("u"), role: "user", compact: true, blocks: [{ kind: "text", text: summaryText(content) }] });
+        return next;
+      }
       if (typeof content === "string") {
         const t = cleanUserText(content);
         if (t) messages.push({ id: ev.uuid ?? localId("u"), role: "user", blocks: [{ kind: "text", text: t }] });
