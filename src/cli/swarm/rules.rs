@@ -9,10 +9,16 @@ use std::io;
 use std::path::Path;
 
 /// (file name, content) of each rule hivey installs.
-const RULES: &[(&str, &str)] = &[(
-    "hivey-rich-chat.md",
-    include_str!("rules/hivey-rich-chat.md"),
-)];
+const RULES: &[(&str, &str)] = &[
+    (
+        "hivey-rich-chat.md",
+        include_str!("rules/hivey-rich-chat.md"),
+    ),
+    (
+        "hivey-communication.md",
+        include_str!("rules/hivey-communication.md"),
+    ),
+];
 
 const MARKER: &str = "<!-- hivey rule:";
 
@@ -52,7 +58,7 @@ mod tests {
         std::fs::create_dir_all(root.join(".claude")).expect("mkdir");
         let home = Home(root.clone());
         let path = root.join(".claude/rules/hivey-rich-chat.md");
-        assert_eq!(apply(home.path(), false).expect("apply").len(), 1);
+        assert_eq!(apply(home.path(), false).expect("apply").len(), RULES.len());
         assert_eq!(std::fs::read_to_string(&path).expect("read"), RULES[0].1);
         assert!(apply(home.path(), false).expect("apply").is_empty());
         std::fs::write(&path, format!("{MARKER} old -->\nold")).expect("write");
