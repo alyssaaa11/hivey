@@ -488,6 +488,10 @@ fn apply_explicit_name(name: &str) -> Result<(), String> {
     } else {
         std::env::remove_var(SESSION_ENV_VAR);
     }
+    // hivey: a socket inherited from the caller's pane would win over HERDR_SESSION in child
+    // `hivey` processes (e.g. `swarm relaunch` runs `hivey agent start`), sending them to the
+    // caller's session instead of the one asked for. The explicit session already ignores it.
+    std::env::remove_var(crate::api::SOCKET_PATH_ENV_VAR);
     EXPLICIT_SESSION_REQUESTED.store(true, Ordering::Relaxed);
     Ok(())
 }
@@ -846,6 +850,33 @@ mod tests {
 
         assert_eq!(cleaned, args);
         assert!(!explicit_session_requested());
+    }
+
+    #[test]
+    fn explicit_session_drops_inherited_socket_so_child_processes_follow_it() {
+        let _guard = env_lock().lock().unwrap();
+        std::env::remove_var(SESSION_ENV_VAR);
+        clear_explicit_session_for_test();
+        std::env::set_var(crate::api::SOCKET_PATH_ENV_VAR, "/tmp/inherited.sock");
+        let args = vec![
+            "herdr".to_string(),
+            "--session".to_string(),
+            "work".to_string(),
+            "swarm".to_string(),
+            "relaunch".to_string(),
+        ];
+
+        configure_from_args(&args).unwrap();
+
+        // A child `hivey` inherits this environment without the flag: with the pane's socket
+        // gone it falls back to HERDR_SESSION, the session that was asked for.
+        assert!(std::env::var_os(crate::api::SOCKET_PATH_ENV_VAR).is_none());
+        assert_eq!(std::env::var(SESSION_ENV_VAR).as_deref(), Ok("work"));
+        clear_explicit_session_for_test();
+        assert_eq!(active_api_socket_path(), api_socket_path_for(Some("work")));
+
+        std::env::remove_var(SESSION_ENV_VAR);
+        clear_explicit_session_for_test();
     }
 
     #[test]

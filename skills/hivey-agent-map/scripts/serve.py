@@ -103,7 +103,7 @@ def code_stamp() -> str:
 # `ensure` replaces a server whose version differs, and a running server restarts itself once its files change
 # (bump the number when the server gains actions; the code hash catches every other change)
 STAMP = code_stamp()
-VERSION = b"fleet-20-" + STAMP.encode()
+VERSION = b"fleet-21-" + STAMP.encode()
 FLEET_EVERY = 300  # seconds between full fleet refreshes (every terminal re-summarized) while its page is open
 FLEET_LIVE = 10  # seconds between live passes (status, context, screen, task log; no model, no tokens)
 FLEET_WATCHED = 600  # the page counts as open for this long after its last poll

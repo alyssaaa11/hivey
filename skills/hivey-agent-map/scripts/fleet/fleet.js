@@ -870,7 +870,7 @@ function renderRoom() {
   };
   let drag = null;
   scene.onpointerdown = e => {  // drag anywhere but a tile or the panel to look around the room
-    if (e.button !== 0 || e.target.closest('.tile, .stage:not(.empty), .rtabs')) return;
+    if (e.button !== 0 || e.target.closest('.tile, .stage:not(.empty), .rtabs, .whead')) return;  // not a wall title: its double-click renames it
     drag = { x: e.clientX, y: e.clientY, yaw: roomView.yaw, pitch: roomView.pitch, moved: false };
     roomDragged = false;
     scene.setPointerCapture(e.pointerId);
@@ -966,7 +966,7 @@ function renderRoom() {
     };
     b.oncontextmenu = e => { e.preventDefault(); const a = agents.find(x => x.id === b.dataset.pick); if (a) openDrawer(a); };
   });
-  room.querySelector('.scene').onclick = e => { if (cardDragged) return; if (roomDragged) { roomDragged = false; return; } if (!e.target.closest('.stage:not(.empty)') && roomPick) { roomPick = null; renderRoom(); } };
+  room.querySelector('.scene').onclick = e => { if (cardDragged) return; if (roomDragged) { roomDragged = false; return; } if (!e.target.closest('.stage:not(.empty), .whead') && roomPick) { roomPick = null; renderRoom(); } };
   const stage = room.querySelector('.stage[data-id]');
   if (stage) wireRoomStage(stage);
 }
