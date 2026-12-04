@@ -224,6 +224,66 @@ def desks(hv: str, hs: dict | None = None) -> list[dict]:
     for d in out:  # the only desk in a space is just the space
         if d["role"] == "session" and per_space.get(d["workspace"]) == 1:
             d["name"] = d["space"]
+    # hivey: registered agents whose CLI exited stay on the page as stopped desks (opening one restarts it)
+    try:
+        registered = json.loads(sh([hv, "swarm", "list", "--json"], sock=sock) or "{}").get("swarms") or []
+        panes = json.loads(sh([hv, "pane", "list"], sock=sock) or "{}").get("result", {}).get("panes", [])
+    except (ValueError, AttributeError):
+        registered, panes = [], []
+    live_swarms = {(a.get("tokens") or {}).get("swarm") for a in agents} | set(adopted.values())
+    for d in stopped_desks(registered, panes, agents, live_swarms, hs, rooms):
+        out.append(d)
+    return out
+
+
+def _real(path: str | None) -> str:
+    return os.path.realpath(os.path.expanduser(path)) if path else ""
+
+
+def stopped_desks(registered: list, panes: list, agents: list, live_swarms: set, hs: dict, rooms: dict) -> list[dict]:
+    """A registered agent (a solo agent, or a swarm's coordinator) whose CLI is not running in this session:
+    its pane went back to a bare shell (the CLI exited) or is gone. `hivey agent list` skips it, so without
+    this desk it vanished from the page. Pure (inputs: `swarm list --json`, `pane list`, `agent list`).
+
+    Never trust `swarm list`'s "gone" or the manifest's pane id: manifests are per folder and shared by every
+    hivey session, so a recorded pane id can be stale or belong to another agent (founder-playbook recorded
+    wM:p1 while it sat in wB:p1 of session jose, 2026-12-04). A swarm counts as live when any running agent
+    carries its swarm token or works in its root folder; only otherwise is it stopped."""
+    live_folders = {_real(a.get("foreground_cwd") or a.get("cwd")) for a in agents}
+    out = []
+    for s in registered:
+        if not isinstance(s, dict) or not s.get("slug") or s.get("slug") in live_swarms:
+            continue
+        root = _real(s.get("root"))
+        if not root or root in live_folders:
+            continue
+        members = [a for a in s.get("agents") or [] if isinstance(a, dict)]
+        master = next((a for a in members if a.get("role") == "master"), None)
+        if not master:
+            continue
+        # its pane: a bare shell in its folder (never an addon's: a stopped slack relay is a shell there too)
+        free = [p for p in panes if _real(p.get("cwd")) == root and not p.get("agent") and not (p.get("label") or "").strip()
+                and (p.get("tokens") or {}).get("role") != "script"]
+        pane = next((p for p in free if p.get("pane_id") == master.get("pane_id")), free[0] if free else None)
+        pane_id = (pane or {}).get("pane_id") or ""
+        ws = (pane or {}).get("workspace_id") or ""
+        room = rooms.get(ws) or {"label": s["slug"], "emoji": "🐝", "name": s["slug"], "about": ""}
+        team = [{"name": a.get("key"), "role": a.get("role"), "status": "idle"}
+                for a in members if a.get("role") not in ("master", "script")]
+        prefix = "" if hs.get("default") else f"{hs['name']}/"
+        kind = master.get("kind") or "claude"
+        out.append({
+            "id": f"{prefix}{pane_id}" if pane_id else f"{prefix}stopped/{s['slug']}",
+            "pane": pane_id, "hv_session": hs["name"], "sock": hs.get("socket"), "workspace": ws,
+            "space": room["name"], "space_label": room["label"], "emoji": room["emoji"],
+            "about": (s.get("profile") or {}).get("description", "")[:200],
+            "name": s["slug"] if team else (master.get("key") or s["slug"]),
+            "role": "coordinator" if team else "agent", "cli": CLIS.get(kind, kind), "cli_id": kind,
+            "status": "idle", "cwd": short(s.get("root")), "folder": s.get("root"), "session": None,
+            "model_hint": master.get("model") or "", "team": team, "team_working": 0, "team_sessions": [],
+            "focused": False, "queued": bool(master.get("queued")), "hibernated": True,
+            "stopped": True, "swarm": s["slug"], "agent_key": master.get("key"),
+        })
     return out
 
 
@@ -902,7 +962,8 @@ def collect(hv: str, sessions: list[dict] | None = None) -> list[dict]:
     people += outside_desks(known)
     people += superapp_desks(known)
     with cf.ThreadPoolExecutor(max_workers=8) as pool:
-        screens = list(pool.map(lambda d: d.get("screen", "") if d.get("asleep") or d.get("outside") else screen(hv, d["pane"], d.get("sock")), people))
+        screens = list(pool.map(lambda d: d.get("screen", "") if d.get("asleep") or d.get("outside") or d.get("stopped")
+                                else screen(hv, d["pane"], d.get("sock")), people))
     vaults = obsidian_vaults()
     jobs = job_files()
     tasks = task_log()
@@ -990,6 +1051,11 @@ def _run(hv: str, model: str, use_llm: bool, quick: bool = False) -> int:
                             "next": f"Start session {d['hv_session']} to wake it", "needs_you": "", "done": [],
                             "advice": "keep", "advice_why": "its session is stopped", "by": "stopped"}
             d["summarized_at"] = d["stopped_at"]
+        elif d.get("stopped"):  # hivey: its CLI exited; nothing runs to summarize
+            d["summary"] = {"job": "Stopped: it is not running", "bubble": "💤 Stopped. Click to start it again, continuing its conversation.",
+                            "next": "Open it to start it again", "needs_you": "", "done": [],
+                            "advice": "keep", "advice_why": "it is not running", "by": "stopped"}
+            d["summarized_at"] = now_iso()
         elif hit and hit.get("fp") == d["fp"] and (hit.get("by") != "fallback" or not use_llm) \
                 and (hit.get("you_at") == d.get("you_at") or not use_llm):  # a new prompt of yours: a new task title
             d["summary"] = hit["summary"]

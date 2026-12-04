@@ -37,4 +37,28 @@ check("deleted_app_chat_dropped_at_write", [d["id"] for d in got["agents"]], ["s
 f.SUPERAPP_DESKS = f.Path(tmp.name + ".missing")
 got = f.drop_deleted_chats({"agents": [{"id": "superapp/claude/x", "superapp": {}}]})
 check("unreadable_desks_keeps_chats", [d["id"] for d in got["agents"]], ["superapp/claude/x"])
+# A registered agent whose CLI exited stays on the page as a stopped desk (Alyssa's session jose, 2026-12-04):
+# founder-playbook's manifest still said wM:p1 while its pane was the bare shell wB:p1, next to its slack relay;
+# ceo was listed "gone" by `swarm list` yet ran live in wE:p1; superintel had no pane left at all.
+def sw(slug, root, pane, status="gone", workers=()):
+    return {"slug": slug, "root": root, "agents": [{"key": slug, "role": "master", "kind": "claude", "model": "opus",
+            "pane_id": pane, "status": status, "queued": 0}, {"key": "slack-relay", "role": "script", "pane_id": "x"}]
+            + [{"key": w, "role": "worker", "kind": "claude", "pane_id": "", "status": "gone"} for w in workers]}
+reg = [sw("founder-playbook", "/a/founder-playbook", "wM:p1"), sw("ceo", "/a/ceo", "wE:p1"),
+       sw("superintel", "/a/superintel", "w9:p1"), sw("app-ideas", "/a/apps_ideas", "wC:p9", workers=["scout"])]
+panes = [{"pane_id": "wB:p1", "workspace_id": "wB", "cwd": "/a/founder-playbook"},
+         {"pane_id": "wB:p7", "workspace_id": "wB", "cwd": "/a/founder-playbook", "label": "slack relay",
+          "tokens": {"role": "script", "swarm": "founder-playbook"}},
+         {"pane_id": "w9:p5", "workspace_id": "w9", "cwd": "/a/superintel", "label": "slack relay"}]
+live = [{"pane_id": "wE:p1", "cwd": "/a/ceo", "agent": "claude", "tokens": {"swarm": "ceo", "role": "master"}},
+        {"pane_id": "wC:p1", "cwd": "/a/apps_ideas", "agent": "claude", "tokens": {}}]
+got = {d["swarm"]: d for d in f.stopped_desks(reg, panes, live, {"ceo"}, {"name": "jose", "default": False, "socket": "/s"},
+                                              {"wB": {"label": "🚀 founder-playbook", "emoji": "🚀", "name": "founder-playbook"}})}
+check("stopped_agent_shown_live_ones_not", sorted(got), ["founder-playbook", "superintel"])
+check("stopped_pane_found_by_folder_not_stale_manifest_or_relay", got["founder-playbook"]["pane"], "wB:p1")
+check("stopped_desk_id_in_its_session", got["founder-playbook"]["id"], "jose/wB:p1")
+check("stopped_desk_restarts_by_swarm_and_key", (got["founder-playbook"]["stopped"], got["founder-playbook"]["agent_key"],
+                                                  got["founder-playbook"]["space"]), (True, "founder-playbook", "founder-playbook"))
+check("stopped_without_pane_never_borrows_a_relay", (got["superintel"]["pane"], got["superintel"]["id"]), ("", "jose/stopped/superintel"))
+check("swarm_live_by_folder_not_shown", "app-ideas" in got, False)
 sys.exit(0 if all(res) else 1)

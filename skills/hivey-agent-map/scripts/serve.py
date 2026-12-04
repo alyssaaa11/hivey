@@ -934,10 +934,16 @@ NEW_SESSION_ARGS = {
 }
 
 
-def new_session(exe: str, sock: str | None, desk: dict) -> tuple[bool, str]:
+def new_session(exe: str, sock: str | None, desk: dict, embed: bool = False) -> tuple[bool, str | dict]:
     """＋ on an agent's card: one more session of that agent, fresh (no resume), like hivey's "new pane
     right": its pane splits to the right, in its folder, running the same CLI, and hivey comes forward on it.
-    The fleet then shows it joined under the agent's card."""
+    The fleet then shows it joined under the agent's card. Returns {"pane", "text"}.
+
+    `pane split --focus` only moves the session's own focus: a terminal attached to the session keeps showing
+    the tab it was on (only workspace/tab/pane/agent focus calls move clients). So the new pane's tab is
+    focused explicitly before the terminal comes forward; without it Alyssa's ＋ on hivey-marketing showed
+    founder-playbook's tab, where that terminal had been (2026-12-04). In the hivey app (embed) no terminal
+    is raised at all: the app opens the new session's chat itself."""
     kind = str(desk.get("cli_id") or "")
     if kind not in NEW_SESSION_ARGS:
         return False, f"a new {desk.get('cli') or kind} session can't be started from here; start it in hivey"
@@ -948,7 +954,7 @@ def new_session(exe: str, sock: str | None, desk: dict) -> tuple[bool, str]:
     if not target:
         return False, "could not tell which pane it is in"
     base = str(desk.get("name") or "agent").split(" · ")[0]
-    p = hv(exe, sock, "pane", "split", target, "--direction", "right", "--cwd", folder, "--focus")
+    p = hv(exe, sock, "pane", "split", target, "--direction", "right", "--cwd", folder, *([] if embed else ["--focus"]))
     try:
         res = json.loads(p.stdout or "{}").get("result", {})
         pane = (res.get("pane") or res.get("root_pane") or {}).get("pane_id") or ""
@@ -959,8 +965,36 @@ def new_session(exe: str, sock: str | None, desk: dict) -> tuple[bool, str]:
     r = hv(exe, sock, "pane", "run", pane, f"{kind} {NEW_SESSION_ARGS[kind]}")
     if r.returncode != 0:
         return False, (r.stderr or r.stdout).strip()[-200:] or "could not start the agent in the new pane"
-    raise_terminal(desk.get("hv_session"))
-    return True, f"started a fresh {base} session in a new pane on its right"
+    text = f"started a fresh {base} session in a new pane on its right"
+    if not embed:
+        focus_pane_tab(exe, sock, pane)
+        raise_terminal(desk.get("hv_session"))
+    return True, {"pane": pane, "text": text}
+
+
+def restart_stopped(exe: str, desk: dict, embed: bool = False) -> tuple[bool, str | dict]:
+    """Open on a stopped desk (a registered agent whose CLI exited): `hivey swarm relaunch <swarm> <agent>`
+    on its session restarts it in the shell left in its folder, continuing its conversation. Returns
+    {"pane", "text"}; outside the hivey app its terminal then comes forward on it."""
+    slug, key = str(desk.get("swarm") or ""), str(desk.get("agent_key") or "")
+    if not slug or not key:
+        return False, "could not tell which agent this is"
+    sock = desk.get("sock") or None
+    p = hv(exe, sock, "swarm", "relaunch", slug, key, timeout=90)
+    said = (p.stderr or p.stdout or "").strip()
+    if p.returncode != 0 or "already running" in said or "nothing to relaunch" in said:
+        return False, said[-200:] or f"could not start {key}"
+    pane = ""
+    try:
+        swarms = json.loads(hv(exe, sock, "swarm", "list", "--json", timeout=15).stdout or "{}").get("swarms") or []
+        sw = next((x for x in swarms if x.get("slug") == slug), {})
+        pane = next((a.get("pane_id") or "" for a in sw.get("agents") or [] if a.get("key") == key), "")
+    except (ValueError, AttributeError, subprocess.SubprocessError):
+        pass
+    if pane and not embed:
+        focus_pane_tab(exe, sock, pane)
+        raise_terminal(desk.get("hv_session"))
+    return True, {"pane": pane, "text": f"started {key} again, continuing its conversation"}
 
 
 # hivey: the flags of an outside Claude Code session carried into hivey when it moves (simple ones only)
@@ -1060,6 +1094,13 @@ def fleet_action(desk_id: str, action: str, session: str = "", path: str = "", t
         if action == "adopt":  # hivey: move it into hivey (it closes in its tab and resumes in a new workspace)
             return adopt_outside(exe, desk)
         return False, "it runs outside hivey, so only opening its terminal works; start it in hivey for the rest"
+    embed = bool((extra or {}).get("embed"))
+    if desk and desk.get("stopped"):  # hivey: a registered agent whose CLI exited (it may have no pane left)
+        if action in ("focus", "terminal"):
+            return restart_stopped(exe, desk, embed)
+        if action == "wiki":
+            return open_wiki_page(desk, path)
+        return False, f"{desk.get('name') or 'it'} is stopped; open it to start it again"
     pane = (desk or {}).get("pane") or ""
     if not desk or not PANE.match(pane):
         return False, "unknown agent"
@@ -1082,7 +1123,7 @@ def fleet_action(desk_id: str, action: str, session: str = "", path: str = "", t
             return session_action(desk.get("hv_session") or "")
         return False, f"session {desk.get('hv_session')} is stopped; open it first"
     if action == "new-session":
-        return new_session(exe, sock, desk)
+        return new_session(exe, sock, desk, embed)
     if action == "terminal" and term_open_for(str(desk.get("name") or "")) == "hivey":
         action = "focus"  # this agent's 🖥️ Terminal opens hivey (its session) on its pane, like ↗ Open
     if action == "focus":
@@ -1522,7 +1563,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 req = json.loads(self.rfile.read(length) or b"{}")
                 ok, msg = fleet_action(str(req.get("id") or req.get("pane") or ""), str(req.get("action", "")),
                                         str(req.get("session") or ""), str(req.get("path") or ""),
-                                        str(req.get("text") or ""), {k: req.get(k) for k in ("hours", "goal")})
+                                        str(req.get("text") or ""), {k: req.get(k) for k in ("hours", "goal", "embed")})
             except (ValueError, OSError, subprocess.SubprocessError) as e:
                 ok, msg = False, str(e)[:200]
             return self.answer(200, json.dumps({"ok": ok, "message": msg}).encode())

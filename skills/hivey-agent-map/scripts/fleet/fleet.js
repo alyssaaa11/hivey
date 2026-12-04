@@ -183,13 +183,20 @@ function openInApp(a, details = false) {
     window.parent.postMessage({ hivey: 'open-outside', id: a.id, session: a.session, cwd: a.cwd, name: a.name, status: a.status, details }, '*');
     return true;
   }
-  if (!EMBED || !a.pane || a.asleep || a.outside) return false;
-  // an agent of another hivey session: the app opens its rich chat through that session (its server runs without
-  // a terminal, so none is opened: one would cover the chat and show whichever agent that session has in front)
+  // a stopped agent (its CLI exited) has no chat to open: the server restarts it first (act → restart)
+  if (!EMBED || !a.pane || a.asleep || a.outside || a.stopped) return false;
+  return openPaneInApp(a, a.pane, a.name, details);
+}
+// an agent of another hivey session: the app opens its rich chat through that session (its server runs without
+// a terminal, so none is opened: one would cover the chat and show whichever agent that session has in front)
+function openPaneInApp(a, pane, name, details = false) {
+  if (!EMBED || !pane) return false;
   const hv = a.hv_session && a.hv_session !== 'default' ? a.hv_session : undefined;
-  window.parent.postMessage({ hivey: 'open-agent', pane: a.pane, name: a.name, details, ...(hv ? { hvSession: hv } : {}) }, '*');
+  window.parent.postMessage({ hivey: 'open-agent', pane, name, details, ...(hv ? { hvSession: hv } : {}) }, '*');
   return true;
 }
+// an action's reply: a sentence, or {pane, text} when it opened a pane
+const msgText = j => (j.message && typeof j.message === 'object' ? j.message.text : j.message) || '';
 async function act(a, action) {
   if (action === 'focus' && openInApp(a)) return;
   if (action === 'delete-chat' && EMBED && a.superapp) {  // the hivey app deletes the chat; it then leaves these walls
@@ -203,14 +210,22 @@ async function act(a, action) {
   if (a.superapp) { toast(`${a.name} is a hivey app chat: open it in the hivey app`); return; }  // no hivey pane to act on
   if (action === 'focus' || action === 'compact') {
     warpPing();
-    toast(action === 'focus' ? `Opening ${a.name} in hivey…` : `Compacting ${a.name}…`);
+    toast(action === 'focus' ? (a.stopped ? `Starting ${a.name} again…` : `Opening ${a.name} in hivey…`) : `Compacting ${a.name}…`);
     fleet.flash(a.id);
     document.querySelectorAll(`[data-id="${CSS.escape(a.id)}"]`).forEach(el => { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); });
   }
   try {
-    const r = await fetch('/hv-fleet-action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id, pane: a.pane, action }) });
+    const r = await fetch('/hv-fleet-action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id, pane: a.pane, action, embed: EMBED }) });
     const j = await r.json();
-    toast(j.ok && action === 'focus' && !/new terminal/.test(j.message || '') ? `${a.name} is open in hivey ↗` : `${a.name}: ${j.message}`);
+    if (a.stopped) {  // restarted: open its chat in the app, and refresh so its card wakes up
+      toast(`${a.name}: ${msgText(j)}`);
+      if (j.ok) {
+        if (j.message?.pane) openPaneInApp(a, j.message.pane, a.name);
+        fetch('/hv-fleet-refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"quick":true}' }).then(() => setTimeout(poll, 2500)).catch(() => {});
+      }
+      return;
+    }
+    toast(j.ok && action === 'focus' && !/new terminal/.test(msgText(j)) ? `${a.name} is open in hivey ↗` : `${a.name}: ${msgText(j)}`);
   } catch (e) { toast('The fleet server is not answering: run `hivey agent-map fleet` again'); }
 }
 // clear needs a second click within 3 s (no browser dialogs); compact goes at once
@@ -514,15 +529,17 @@ function toggleFav(a) {
 }
 // ＋ on a card: start one more session of that agent, fresh, in a new tab of its space (not for hivey app
 // chats or sessions outside hivey: there is no space to open it in)
-const newBtn = a => a.superapp || a.outside ? '' :
+const newBtn = a => a.superapp || a.outside || a.stopped ? '' :
   `<span class="newb" role="button" data-new="${esc(a.id)}" title="Start a fresh ${esc(baseName(a))} session in a new pane on its right, like hivey's new pane right">+</span>`;
 async function newSession(a, el) {
   if (el.classList.contains('busy')) return;
   el.classList.add('busy');
   toast(`Starting a fresh ${baseName(a)} session…`);
-  const j = await fleetCall(a, 'new-session');
-  toast(`${baseName(a)}: ${j.message}`);
+  const j = await fleetCall(a, 'new-session', { embed: EMBED });
+  toast(`${baseName(a)}: ${msgText(j)}`);
   el.classList.remove('busy');
+  // in the hivey app the new session opens as its chat (no terminal: one shows whichever tab it was on)
+  if (j.ok && j.message?.pane) openPaneInApp(a, j.message.pane, `${baseName(a)} · new session`);
   if (j.ok) fetch('/hv-fleet-refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"quick":true}' }).then(() => setTimeout(poll, 2500)).catch(() => {});
 }
 // sessions of the same agent ("ceo", "ceo · session 2", …) stay together: one stack, the most
@@ -622,6 +639,7 @@ async function decide(a, yes, btn) {
 const roomish = () => ui.view === 'room' || ui.view === 'tasks';  // both draw the 3D room
 function openChat(a) {
   if (openInApp(a)) return;
+  if (a.stopped) return act(a, 'focus');  // restart it first; its chat then opens
   if (a.superapp) { toast(`${a.name} is a hivey app chat: open it in the hivey app`); return; }  // it has no terminal to show
   toast(`${a.name}: chats open in the hivey app; showing its terminal`);
   act(a, 'focus');
