@@ -425,6 +425,7 @@ const schedLine = a => { const n = nextRuns(a); return n.length ? `⏰ ${esc(n[0
 // jobs and actions; click it again (or the empty floor) and the pedestal is empty. Three rooms:
 // running (working, needs you, just finished), paused (idle) and closed (session stopped).
 let roomPick = null, roomShown = null, voice = null;
+let roomClicked = null;  // { id, t }: the card the last single click was on (a double-click opens that one)
 // ⌘← / ⌘→ on Agents and Tasks: bring the card beside the one in the middle there instead (left wall, then
 // right wall; each wall row by row, left to right as they look on screen). Nothing picked: the first or last.
 function stepRoom(dir) {
@@ -845,8 +846,21 @@ function renderRoom() {
     b.addEventListener('click', e => { e.stopPropagation(); const a = agents.find(x => x.id === b.dataset.new); if (a) newSession(a, b); });
   });
   room.querySelectorAll('[data-pick]').forEach(b => {
-    b.onclick = e => { e.stopPropagation(); if (cardDragged) { cardDragged = false; return; } roomPick = roomPick === b.dataset.pick ? null : b.dataset.pick; renderRoom(); };
-    b.ondblclick = e => { e.stopPropagation(); const a = agents.find(x => x.id === b.dataset.pick); if (a) act(a, 'focus'); };
+    b.onclick = e => {
+      e.stopPropagation();
+      if (cardDragged) { cardDragged = false; return; }
+      if (e.detail > 1) return;  // the 2nd click of a double-click: the room was redrawn under it, leave it to dblclick
+      roomClicked = { id: b.dataset.pick, t: Date.now() };
+      roomPick = roomPick === b.dataset.pick ? null : b.dataset.pick; renderRoom();
+    };
+    // The first click redrew the room, so the card under the pointer now may be a neighbour: open the one
+    // the first click was on.
+    b.ondblclick = e => {
+      e.stopPropagation();
+      const id = roomClicked && Date.now() - roomClicked.t < 800 ? roomClicked.id : b.dataset.pick;
+      roomClicked = null;
+      const a = agents.find(x => x.id === id); if (a) act(a, 'focus');
+    };
     b.oncontextmenu = e => { e.preventDefault(); const a = agents.find(x => x.id === b.dataset.pick); if (a) openDrawer(a); };
   });
   room.querySelector('.scene').onclick = e => { if (cardDragged) return; if (roomDragged) { roomDragged = false; return; } if (!e.target.closest('.stage:not(.empty)') && roomPick) { roomPick = null; renderRoom(); } };
