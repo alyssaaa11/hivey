@@ -21,6 +21,7 @@ trigger them:
                             {"dashboard_folders": [...]} sets the ordered topic folders the list is grouped in)
   GET  /hv-dashboard-open?id=<id>  a redirect to that dashboard with its login token added (the frame's src)
   POST /hv-refresh          `agent_map.py refresh` (free: no model)
+  GET  /hv-close-details    ✕ Close in an agent's Details window (the hivey app closes the window on it)
   GET  /fleet/              the agent fleet page (files in reports/fleet/; old /fleet/ links redirect here)
   POST /hv-fleet-refresh   `fleet.py run` in the background (the agent fleet, /fleet/)
   POST /hv-fleet-say       {"id"} an MP3 of the agent saying what it wants (local Kokoro voice, `tts`)
@@ -102,7 +103,7 @@ def code_stamp() -> str:
 # `ensure` replaces a server whose version differs, and a running server restarts itself once its files change
 # (bump the number when the server gains actions; the code hash catches every other change)
 STAMP = code_stamp()
-VERSION = b"fleet-19-" + STAMP.encode()
+VERSION = b"fleet-20-" + STAMP.encode()
 FLEET_EVERY = 300  # seconds between full fleet refreshes (every terminal re-summarized) while its page is open
 FLEET_LIVE = 10  # seconds between live passes (status, context, screen, task log; no model, no tokens)
 FLEET_WATCHED = 600  # the page counts as open for this long after its last poll
@@ -925,6 +926,39 @@ def open_wiki_page(desk: dict, rel: str) -> tuple[bool, str]:
     return True, f"opened (not an Obsidian vault yet: in Obsidian, Open folder as vault → {wiki.get('short')})"
 
 
+def read_wiki_page(desk: dict, rel: str) -> tuple[bool, str | dict]:
+    """A page of the agent's own wiki as Markdown, for the reader in its ⓘ Details (the hivey app shows it
+    there instead of sending you to Obsidian). rel: a path inside the wiki, "" for its index, or "[[Name]]"
+    (a wikilink from another page: found by file name anywhere in the wiki). Only .md files inside it."""
+    wiki = desk.get("wiki") or {}
+    root = os.path.realpath(wiki.get("dir") or "")
+    if not root or not os.path.isdir(root):
+        return False, "this agent has no wiki"
+    rel = (rel or "").strip()
+    if rel.startswith("[[") and rel.endswith("]]"):
+        name = rel[2:-2].split("|", 1)[0].split("#", 1)[0].strip().lower()
+        name = name[:-3] if name.endswith(".md") else name
+        hits = sorted((os.path.join(d, f) for d, dirs, files in os.walk(root) if not os.path.basename(d).startswith(".")
+                       for f in files if f.lower() == name.rsplit("/", 1)[-1] + ".md"), key=len)
+        hits = [h for h in hits if os.path.relpath(h, root).lower().endswith(name + ".md")] or hits
+        if not hits:
+            return False, f"no page called {rel[2:-2]} in this wiki"
+        target = os.path.realpath(hits[0])
+    else:
+        target = os.path.realpath(os.path.join(root, rel))
+        if target == root:  # the wiki itself: its index
+            target = next((os.path.join(root, n) for n in ("wiki/index.md", "index.md") if os.path.isfile(os.path.join(root, n))), "")
+    if not target.endswith(".md") or not target.startswith(root + os.sep) or not os.path.isfile(target):
+        return False, "not a page of this agent's wiki"
+    try:
+        text = Path(target).read_text(errors="replace")
+    except OSError as e:
+        return False, f"could not read it: {e}"
+    if len(text) > 400_000:
+        text = text[:400_000] + "\n\n…(cut: the page is longer)"
+    return True, {"path": os.path.relpath(target, root), "title": Path(target).stem, "text": text, "wiki": wiki.get("short") or ""}
+
+
 # the unattended defaults hivey's swarm launch gives each CLI (src/swarm/adapter.rs default_args)
 NEW_SESSION_ARGS = {
     "claude": "--chrome --dangerously-skip-permissions --model opus",
@@ -1085,6 +1119,8 @@ def fleet_action(desk_id: str, action: str, session: str = "", path: str = "", t
     if not exe:
         return False, "hivey not found"
     desk = fleet_desk(desk_id)
+    if action == "wiki-read":  # a wiki page for the reader in ⓘ Details (any desk: the wiki is on disk)
+        return read_wiki_page(desk, path) if desk else (False, "unknown agent")
     if desk and desk.get("outside"):  # a Claude session in a plain terminal tab: hivey can't type into it
         if action in ("focus", "terminal"):
             return (True, "its terminal tab is in front") if raise_tty(desk.get("tty") or "") else \
@@ -1284,6 +1320,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return None
+        if path == "/hv-close-details":  # ✕ Close in ⓘ Details in its own window: the hivey app closes the window
+            return self.answer(200, b"<!doctype html><meta charset=utf-8><title>details closed</title>"
+                               b"<body style='font:14px system-ui;background:#0b1020;color:#94a3b8;padding:24px'>"
+                               b"Details closed. You can close this window.</body>", "text/html; charset=utf-8")
         if path == "/fleet/fleet.json":
             Handler.fleet_polled = time.time()
         if self.path.split("?")[0] == "/hv-jobs":

@@ -1048,7 +1048,21 @@ async fn details_window(app: AppHandle, id: String, only_if_open: Option<bool>) 
         let _ = w.set_focus();
         return Ok(());
     }
+    // ✕ Close on the page goes to /hv-close-details: close this window instead (a page can't close a window it didn't open)
+    let closer = app.clone();
     let w = tauri::WebviewWindowBuilder::new(&app, "details", tauri::WebviewUrl::External(url))
+        .on_navigation(move |u| {
+            if u.path() != "/hv-close-details" {
+                return true;
+            }
+            let app = closer.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Some(w) = app.get_webview_window("details") {
+                    let _ = w.close();
+                }
+            });
+            false
+        })
         .title("hivey · details")
         .inner_size(470.0, 780.0)
         .min_inner_size(300.0, 240.0)

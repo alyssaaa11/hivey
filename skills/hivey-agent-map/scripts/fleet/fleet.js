@@ -358,6 +358,7 @@ function card(a) {
     ${actionButtons(a)}</div>`;
 }
 function renderBoard() {
+  setRoomOf(agents.filter(visible));
   const all = agents.filter(visible), list = all.filter(a => roomOf(a) === 'active'), off = all.filter(a => roomOf(a) === 'off');
   const groups = [['blocked', '✋ Needs you'], ['working', '⚡ Working now'], ['done', '✅ Finished: review'], ['idle', '⏸ Idle']];
   const other = list.filter(a => !STATUS[a.status]);
@@ -380,7 +381,7 @@ function taskStage(a) {
 }
 function taskWhen(iso) {
   const d = new Date(iso), now = new Date();
-  if (isNaN(d)) return '';
+  if (!iso || isNaN(d)) return '';
   const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   if (d.toDateString() === now.toDateString()) return hm;
   if (now - d < 6 * 86400e3) return d.toLocaleDateString([], { weekday: 'short' }) + ' ' + hm;
@@ -401,9 +402,10 @@ function taskGroup(a) {
 }
 function myTasks() {
   const order = Object.fromEntries(TASK_STAGES.map(([k], i) => [k, i]));
-  return agents.filter(visible).map(a => {
+  const list = agents.filter(visible), swarmTab = swarmTabs(list, taskGroup, ['active', 'scheduled', 'off']);
+  return list.map(a => {
     const mine = !!a.you_at && Date.parse(a.you_at) >= Date.parse(a.last_activity || '') - 6 * 3600e3;
-    return { a, mine, at: mine ? a.you_at : a.last_activity, stage: taskStage(a), group: taskGroup(a) };
+    return { a, mine, at: mine ? a.you_at : a.last_activity, stage: taskStage(a), group: swarmTab(a) };
   }).sort((x, y) => order[x.stage] - order[y.stage] || (Date.parse(y.at) || 0) - (Date.parse(x.at) || 0));
 }
 const saidText = t => { const x = String(t || '').replace(/\[Image #\d+\]\s*/g, '🖼 ').replace(/\s+/g, ' ').trim(); return /^(🖼\s*)+$/.test(x) ? '🖼 an image' : x; };
@@ -419,7 +421,8 @@ function taskLabel(t) {
   const a = t.a, fin = doneAt(t);
   if (fin && !a.asleep && !a.hibernated && a.status !== 'working' && tone(a) !== 'needs')
     return `✅ Finished · ${esc(taskWhen(fin))}`;
-  return `${toneLabel(a)} · ${esc(taskWhen(t.at))}`;
+  const when = taskWhen(t.at);
+  return when ? `${toneLabel(a)} · ${esc(when)}` : toneLabel(a);
 }
 function taskTile(t) {
   const a = t.a;
@@ -440,7 +443,7 @@ const schedLine = a => { const n = nextRuns(a); return n.length ? `⏰ ${esc(n[0
 // any browser). Click a tile: that agent stands on the pedestal in the middle with its summary,
 // jobs and actions; click it again (or the empty floor) and the pedestal is empty. Three rooms:
 // running (working, needs you, just finished), paused (idle) and closed (session stopped).
-let roomPick = null, roomShown = null, voice = null;
+let roomPick = null, roomShown = null, voice = null, roomTaskMap = null;
 let roomClicked = null;  // { id, t }: the card the last single click was on (a double-click opens that one)
 // ⌘← / ⌘→ on Agents and Tasks: bring the card beside the one in the middle there instead (left wall, then
 // right wall; each wall row by row, left to right as they look on screen). Nothing picked: the first or last.
@@ -463,7 +466,19 @@ const ROOM_TABS = [
   ['off', '💤 Off', 'No process: hibernated by hivey after sitting idle (opening it wakes it with the same conversation), or closed because its whole hivey session is stopped (opening it starts the session again).'],
 ];
 // active: it has a process, or hivey wakes it on a schedule (a stopped session runs no schedules)
-const roomOf = a => a.asleep || (a.hibernated && !a.schedules?.length) ? 'off' : 'active';
+const roomOf1 = a => a.asleep || (a.hibernated && !a.schedules?.length) ? 'off' : 'active';
+// a swarm sits in one tab with its coordinator: its running coordinator's, else the liveliest of its agents' (a coordinator that exited stays
+// above its workers that run on). tabOf: one agent's tab; rank: the tabs, liveliest first
+function swarmTabs(list, tabOf, rank) {
+  const best = {};
+  const real = new Set(list.filter(a => a.role === 'member').map(a => a.swarm));
+  list.forEach(a => { if (real.has(a.swarm)) { const t = tabOf(a); if (!(a.swarm in best) || rank.indexOf(t) < rank.indexOf(best[a.swarm])) best[a.swarm] = t; } });
+  // a running coordinator keeps its own tab (a scheduled swarm stays in ⏰ while a worker sits idle)
+  list.forEach(a => { if (real.has(a.swarm) && a.role !== 'member' && !a.stopped && !a.asleep) best[a.swarm] = tabOf(a); });
+  return a => a.swarm && a.swarm in best ? best[a.swarm] : tabOf(a);
+}
+let roomOf = roomOf1;  // set per render from the agents shown (renderRoom, renderBoard)
+const setRoomOf = list => { roomOf = swarmTabs(list, roomOf1, ['active', 'off']); };
 // ⏰ a swarm's schedules: when the next one runs ("06:00", "Thu 09:00", "due"), soonest first
 function nextRuns(a) {
   const now = Date.now(), today = new Date().toLocaleDateString('sv');
@@ -510,7 +525,7 @@ function needLabel(a) {
 }
 // an idle or hibernated agent on a schedule says when it runs next instead
 const toneLabel = a => { const n = a.schedules?.length && !a.asleep && (a.hibernated || tone(a) === 'idle') && nextRuns(a)[0];
-  return n ? `⏰ Next ${whenRun(n.t)}` : a.hibernated ? '💤 Hibernated' : tone(a) === 'needs' ? needLabel(a) : TONE_LABEL[tone(a)]; };
+  return n ? `⏰ Next ${whenRun(n.t)}` : a.stopped ? '⏹ Stopped' : a.hibernated ? '💤 Hibernated' : tone(a) === 'needs' ? needLabel(a) : TONE_LABEL[tone(a)]; };
 function roomTile(a, sub = false, pin = '') {
   const t = tone(a);
   const label = sub ? (a.name.split(' · ').slice(1).join(' · ') || a.name) : a.name;
@@ -529,7 +544,7 @@ function toggleFav(a) {
 }
 // ＋ on a card: start one more session of that agent, fresh, in a new tab of its space (not for hivey app
 // chats or sessions outside hivey: there is no space to open it in)
-const newBtn = a => a.superapp || a.outside || a.stopped ? '' :
+const newBtn = a => a.superapp || a.outside || a.stopped || a.role === 'member' ? '' :
   `<span class="newb" role="button" data-new="${esc(a.id)}" title="Start a fresh ${esc(baseName(a))} session in a new pane on its right, like hivey's new pane right">+</span>`;
 async function newSession(a, el) {
   if (el.classList.contains('busy')) return;
@@ -543,24 +558,63 @@ async function newSession(a, el) {
   if (j.ok) fetch('/hv-fleet-refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"quick":true}' }).then(() => setTimeout(poll, 2500)).catch(() => {});
 }
 // sessions of the same agent ("ceo", "ceo · session 2", …) stay together: one stack, the most
-// urgent on top and the others joined under it as small rows
+// urgent on top and the others joined under it as small rows. A swarm is one group too, its coordinator
+// first (also when a worker is more urgent): the wall shows only the coordinator's card, the middle its agents.
 const baseName = a => a.name.split(' · ')[0];
+// (a solo agent carries its own swarm tag too: only a member joins by swarm, under its coordinator)
 function roomGroups(here) {
+  const lead = {};
+  here.forEach(a => { if (a.swarm && a.role !== 'member' && !(a.swarm in lead)) lead[a.swarm] = baseName(a); });
   const m = new Map();
-  here.forEach(a => { const k = baseName(a); if (!m.has(k)) m.set(k, []); m.get(k).push(a); });
-  return [...m.values()];  // here is already sorted, so groups and their members keep that order
+  here.forEach(a => { const k = a.role === 'member' ? lead[a.swarm] ?? 'swarm:' + a.swarm : baseName(a); if (!m.has(k)) m.set(k, []); m.get(k).push(a); });
+  // here is already sorted, so groups and their members keep that order; a swarm's coordinator goes first
+  return [...m.values()].map(g => g.some(a => a.role === 'member') ? [...g.filter(a => a.role !== 'member'), ...g.filter(a => a.role === 'member')] : g);
 }
+// a swarm's agents with no card of their own (gone, or asleep in a stopped session): dim cards in the middle
+function ghostsOf(g) {
+  const lead = g[0];
+  if (!lead.team?.length) return [];
+  const have = new Set(g.flatMap(a => [a.agent_key, a.name]));
+  const short = n => lead.swarm && n.startsWith(lead.swarm + '-') ? n.slice(lead.swarm.length + 1) : n;
+  return lead.team.filter(m => !have.has(m.name) && !have.has(short(m.name))).map(m => ({ ...m, name: short(m.name) }));
+}
+
 // a card you dragged stays in its wall cell (ui.spots, kept on the fleet server); the others fill the free cells
 function pinAttr(g, rows) {
   const k = baseName(g[0]), sp = ui.spots?.[k];
   return ` data-group="${esc(k)}" style="${sp ? `grid-column:${sp.c};grid-row:${sp.r} / span ${rows}` : `grid-row:span ${rows}`}"`;
 }
+// a swarm shows only its coordinator's card (👥N: its agents); bring it to the middle to see its agents' cards
+const isSwarm = g => g.some(a => a.role === 'member') || ghostsOf(g).length > 0;
+const crewBadge = g => { const n = g.length + ghostsOf(g).length - 1;
+  return n > 0 ? `<span class="crewb" title="Swarm ${esc(g[0].swarm || g[0].name)}: ${n} agents under this coordinator. Click it to see them in the middle">👥 ${n}</span>` : ''; };
+const withBadge = (html, g) => html.replace(/(<button class="tile[^>]*>)/, `$1${crewBadge(g)}`)
+  .replace('class="tile ', `class="tile${g.some(a => a.id === roomPick) && g[0].id !== roomPick ? ' picked' : ''} `);
 function roomCluster(g) {
+  if (isSwarm(g)) return withBadge(roomTile(g[0], false, pinAttr(g, 2)), g);
   if (g.length === 1) return roomTile(g[0], false, pinAttr(g, 2));
   const rows = g.length + 1;  // half-height rows: the top tile takes 2, each other session 1
   return `<div class="cluster ${tone(g[0])}"${pinAttr(g, rows)}>
     <span class="cnt">×${g.length}</span>${roomTile(g[0])}
     <div class="subs">${g.slice(1).map(a => roomTile(a, true)).join('')}</div></div>`;
+}
+// 📋 Tasks: the same, the coordinator's task card only; in the middle its agents' tasks under it
+const taskCluster = (g, taskOf) => g.length === 1 ? taskTile(taskOf.get(g[0].id)) : withBadge(taskTile(taskOf.get(g[0].id)), g);
+// on a swarm agent's card in the middle: its swarm's other cards (coordinator first), click one to bring it there
+function crewRow(a, task) {
+  if (!a.swarm) return '';
+  const all = agents.filter(x => x.swarm === a.swarm && visible(x) && (!task || task.has(x.id)));
+  const sub = x => task ? esc(taskTitle(task.get(x.id))) : esc(x.summary?.job || '');
+  const crew = [...all.filter(x => x.role !== 'member'), ...all.filter(x => x.role === 'member')];
+  const ghosts = crew[0] && crew[0].role !== 'member' ? ghostsOf(crew) : [];
+  if (crew.length + ghosts.length < 2) return '';
+  const body = x => `<span class="ce">${esc(x.emoji)}</span><span class="cn">${x.role === 'member' ? '' : '👑 '}${esc(x.name)}</span><i>${toneLabel(x)}</i><span class="cj">${sub(x)}</span>`;
+  const one = x => x.id === a.id ? '' : `<button class="cm ${tone(x)}" data-pick="${esc(x.id)}" title="${esc(x.name)}: ${esc(x.summary?.bubble || '')}">${body(x)}</button>`;
+  const lead = crew[0].role !== 'member' && crew[0].id !== a.id ? crew[0] : null;  // a worker in the middle: its coordinator first
+  const rest = crew.filter(x => x !== lead && x.id !== a.id);
+  return `<div class="crew">${lead ? `<div class="ch">👑 Coordinator</div><div class="cr">${one(lead)}</div>` : ''}
+    ${rest.length || ghosts.length ? `<div class="ch">👥 ${a.role === 'member' ? 'Other agents' : 'Its agents'} · swarm ${esc(a.swarm)}</div><div class="cr">${rest.map(one).join('')}${ghosts.map(m =>
+    `<span class="cm ghost" title="${esc(m.name)}: not running"><span class="ce">💤</span><span class="cn">${esc(m.name)}</span><i>not running</i><span class="cj"></span></span>`).join('')}</div>` : ''}</div>`;
 }
 // ---- Auto Mode: a supervisor (Fable) keeps the agent working toward a goal for 1, 2, 4 or 10 hours
 let autoOpen = null, autoHours = 2, autoGoal = '';
@@ -590,7 +644,7 @@ function roomStage(a, task = null) {
   if (!a) return `<div class="stage empty"><div class="hint">Pick ${task ? 'a task' : 'an agent'} on the walls</div></div>`;
   const s = a.summary || {}, t = tone(a), h = hue(a.space);
   return `<div class="stage ${t}" data-id="${esc(a.id)}">
-    <div class="holo${roomShown !== a.id ? ' fresh' : ''}">
+    <div class="holo${roomShown !== a.id ? ' fresh' : ''}${a.swarm && agents.some(x => x.swarm === a.swarm && x.id !== a.id) ? ' hascrew' : ''}">
       <div class="bigav" data-open title="Open its terminal in hivey" style="--hue1:hsl(${h} 70% 62%);--hue2:hsl(${h} 55% 32%)">${esc(a.emoji)}</div>
       <div class="nm">${esc(a.name)}</div>
       <div class="sl"><i></i>${toneLabel(a)} · ${esc(a.cli)}${a.model ? ' · ' + esc(model(a.model)) : ''} · ${ago(a.last_activity)}</div>
@@ -601,24 +655,30 @@ function roomStage(a, task = null) {
       ${jobRows(a)}
       <div class="ctx">🧠 <span class="bar"><i style="width:${Math.min(100, a.context_pct)}%;background:${ctxColor(a.context_pct)}"></i></span>
         ${a.context ? `${a.context_pct}% of ${ktok(a.window)}` : 'no session log'} ${adviceBadge(a)}</div>
-      ${wallPick(a)}
       ${t === 'needs' && !a.asleep ? `<div class="decide">
         <button data-say="approve" title="${a.status === 'blocked' ? 'Press Enter on its question (its first option, Yes)' : 'Answer “Yes, go ahead.”'}">✅ Approve</button>
         <button data-say="deny" title="${a.status === 'blocked' ? 'Press Esc on its question (No)' : 'Answer “No, don’t do that.”'}">✋ Deny</button>
         <button data-say="change" title="Tell it what to do instead (opens the chat)">✏️ Change</button></div>` : ''}
-      ${autoBlock(a)}
-      ${actionButtons(a)}
+      ${modeRow(a)}
       <div class="talk">${a.asleep ? '' : `<button data-chat title="Chat with it in the hivey app (in a browser: its terminal)">💬 Chat</button>`}
         ${a.superapp ? '' : `<button data-term title="Its terminal: only this agent in a new window, or hivey on it (choose per agent in the hivey app's Settings)">🖥️ Terminal</button>`}
-        <button data-voice title="Hear what it wants (local Kokoro voice)">🔊 Say it</button></div>
+        <button data-act="info" title="Everything about it, and its other actions (open, compact, clear…)">ⓘ Details</button></div>
+      ${crewRow(a, task?.a || task === 'tasks' ? roomTaskMap : null)}
     </div></div>`;
 }
-// which wall the agent in the middle goes on: by its task (Auto), or the one you pick (kept per agent)
+// which wall the agent in the middle goes on: by its task (Auto), or the one you pick (kept per agent);
+// a dropdown beside 🤖 Auto Mode (a swarm agent has none: its coordinator's card decides the wall)
 function wallPick(a) {
+  if (a.role === 'member') return '';
   const cur = ui.walls?.[baseName(a)] || 'auto';
   const auto = a.summary?.work === 'coding' ? wallName('left') : wallName('right');
-  const b = (w, label, tip) => `<button data-wallset="${w}" class="${cur === w ? 'on' : ''}" title="${esc(tip)}">${label}</button>`;
-  return `<div class="wallpick"><span>Wall</span>${b('auto', `✨ Auto · ${esc(auto)}`, 'Follow what its current task is about')}${b('left', `💻 ${esc(wallName('left'))}`, 'Always on the left wall')}${b('right', `🔬 ${esc(wallName('right'))}`, 'Always on the right wall')}</div>`;
+  const o = (w, label) => `<option value="${w}"${cur === w ? ' selected' : ''}>${label}</option>`;
+  return `<select class="wallsel" data-wallsel title="Which wall its card goes on: ✨ Auto follows what its current task is about">${o('auto', `🧱 Wall: ✨ Auto · ${esc(auto)}`)}${o('left', `🧱 Wall: 💻 ${esc(wallName('left'))}`)}${o('right', `🧱 Wall: 🔬 ${esc(wallName('right'))}`)}</select>`;
+}
+// the wall dropdown and 🤖 Auto Mode side by side (Auto Mode's own panel, once open or running, goes under them)
+function modeRow(a) {
+  const ab = autoBlock(a), btn = ab.startsWith('<button') ? ab : '', wall = wallPick(a);
+  return `${wall || btn ? `<div class="modes">${wall}${btn}</div>` : ''}${btn ? '' : ab}`;
 }
 // ---- talking to the agent in the middle: approve/deny, the chat console, its voice
 async function fleetCall(a, action, extra = {}) {
@@ -755,6 +815,8 @@ function renderRoom() {
   const tasksMode = ui.view === 'tasks';  // 📋 Tasks: the same room, one card per task you started
   const list = agents.filter(visible), allTasks = tasksMode ? myTasks() : [], tasks = allTasks.filter(t => t.group === ui.taskTab);
   const taskOf = new Map(tasks.map(t => [t.a.id, t]));
+  roomTaskMap = taskOf;
+  setRoomOf(list);
   const order = { needs: 0, working: 1, done: 2, idle: 3, closed: 4 };
   const counts = Object.fromEntries(ROOM_TABS.map(([k]) => [k, list.filter(a => roomOf(a) === k).length]));
   const here = tasksMode ? tasks.map(t => t.a) : list.filter(a => roomOf(a) === ui.roomTab).sort((x, y) => order[tone(x)] - order[tone(y)] || x.name.localeCompare(y.name));
@@ -763,8 +825,9 @@ function renderRoom() {
   // everything else on the right (the fleet's summary says, fleet.py work_of); the wall you pick on its
   // card in the middle, or drag it to, wins
   const left = [], right = [];
-  const groups = tasksMode ? here.map(a => [a]) : roomGroups(here), spotOf = g => !tasksMode && ui.spots?.[baseName(g[0])];
-  const cluster = tasksMode ? g => taskTile(taskOf.get(g[0].id)) : roomCluster;
+  // 📋 Tasks: one card per task, except a swarm's, which stack under its coordinator's
+  const groups = tasksMode ? roomGroups(here).flatMap(g => g.some(a => a.role === 'member') ? [g] : g.map(a => [a])) : roomGroups(here), spotOf = g => !tasksMode && ui.spots?.[baseName(g[0])];
+  const cluster = tasksMode ? g => taskCluster(g, taskOf) : roomCluster;
   const coding = g => g.some(a => a.summary?.work === 'coding');
   const chosen = g => ui.walls?.[baseName(g[0])];  // the wall you picked on its card (💻 / 🔬)
   groups.forEach(g => ((chosen(g) ? chosen(g) === 'left' : spotOf(g) ? spotOf(g).w === 'left' : coding(g)) ? left : right).push(g));
@@ -836,6 +899,8 @@ function renderRoom() {
       if (wall.scrollHeight > wall.clientHeight) { e.preventDefault(); wall.scrollTop += e.deltaY; }
       return;
     }
+    const holo = e.target.closest('.holo.hascrew');  // a swarm agent's card scrolls (WebKit won't scroll a 3D box itself)
+    if (holo) { if (holo.scrollHeight > holo.clientHeight) { e.preventDefault(); holo.scrollTop += e.deltaY; } return; }
     if (e.target.closest('.stage:not(.empty)')) return;
     e.preventDefault();
     roomView.zoom = Math.max(-420, Math.min(260, roomView.zoom - e.deltaY * 0.6));
@@ -909,6 +974,13 @@ function wireRoomStage(el) {
   const a = agents.find(x => x.id === el.dataset.id);
   if (!a) return;
   el.querySelector('[data-goal]')?.addEventListener('input', e => { autoGoal = e.target.value; });
+  el.querySelector('[data-wallsel]')?.addEventListener('change', e => {
+    const k = baseName(a), w = e.target.value;
+    ui.walls = { ...(ui.walls || {}) };
+    if (w === 'auto') delete ui.walls[k]; else ui.walls[k] = w;
+    if (ui.spots?.[k]) { ui.spots = { ...ui.spots }; delete ui.spots[k]; saveSpots(); }  // a dragged spot on the old wall goes
+    saveWalls(); renderRoom();
+  });
   el.addEventListener('click', e => {
     e.stopPropagation();
     if (e.target.closest('[data-open]')) return act(a, 'focus');  // the agent's picture opens its terminal
@@ -917,14 +989,7 @@ function wireRoomStage(el) {
     if (e.target.closest('button[data-chat]')) return openChat(a);
     if (e.target.closest('button[data-term]')) return act(a, 'terminal');
     if (e.target.closest('button[data-voice]')) return sayIt(a, true);
-    const ws = e.target.closest('button[data-wallset]');
-    if (ws) {
-      const k = baseName(a), w = ws.dataset.wallset;
-      ui.walls = { ...(ui.walls || {}) };
-      if (w === 'auto') delete ui.walls[k]; else ui.walls[k] = w;
-      if (ui.spots?.[k]) { ui.spots = { ...ui.spots }; delete ui.spots[k]; saveSpots(); }  // a dragged spot on the old wall goes
-      saveWalls(); return renderRoom();
-    }
+    if (e.target.closest('[data-wallsel]')) return;
     if (e.target.closest('[data-auto-open]')) { autoOpen = a.id; autoGoal = ''; return renderRoom(); }
     if (e.target.closest('[data-auto-cancel]')) { autoOpen = null; return renderRoom(); }
     const hb = e.target.closest('button[data-hrs]');
@@ -972,10 +1037,12 @@ function dockDrawer() {  // docked: the views make room for the panel instead of
   document.body.classList.toggle('dock-details', on);
   window.dispatchEvent(new Event('resize'));
 }
-function openDrawer(a) {
+function openDrawer(a, force = false) {
+  if (!force && wikiView && wikiView.id === a.id && $('#drawer').classList.contains('open')) return;  // reading a wiki page: leave it
+  wikiView = null;
   selected = a.id;
   const s = a.summary || {}, S = st(a.status);
-  $('#drawer').innerHTML = `<button class="x" title="Close (Esc)">✕</button>
+  $('#drawer').innerHTML = `<div class="dbar"><button class="dclose" data-close title="Close the details (Esc)">✕ Close</button></div>
     <div style="display:flex;gap:12px;align-items:center"><div class="avatar" style="--hue1:hsl(${hue(a.space)} 70% 62%);--hue2:hsl(${hue(a.space)} 55% 32%)">${esc(a.emoji)}</div>
     <div><h3>${esc(a.name)}</h3><div class="meta">${S.emoji} ${S.label} · ${esc(a.role)} · ${esc(a.cli)}${a.model ? ' · ' + esc(model(a.model)) : ''}</div></div></div>
     <div class="say" style="margin:14px 0;padding:10px 12px;border-radius:12px;background:var(--panel2)">${esc(s.bubble)}</div>
@@ -983,7 +1050,7 @@ function openDrawer(a) {
     <div class="gauge">${ring(a.context_pct, 64)}<div><b>${a.context ? a.context_pct + '% context' : 'no session log'}</b>
       <div class="meta">${a.context ? `${ktok(a.context)} of ${ktok(a.window)} tokens` : 'context is read from Claude Code session logs'}</div>
       <div style="margin-top:4px">${adviceBadge(a) || '<span class="badge">👍 keep</span>'} <span class="meta">${esc(s.advice_why)}</span></div></div></div>
-    ${actionButtons(a)}
+    ${drawerExtras(a)}
     <dl>
       ${a.hv_session && a.hv_session !== 'default' ? `<dt>hivey session</dt><dd>${esc(a.hv_session)}</dd>` : ''}
       <dt>Current job</dt><dd>📌 ${esc(s.job)}</dd>
@@ -992,8 +1059,8 @@ function openDrawer(a) {
       ${s.next ? `<dt>Next</dt><dd>→ ${esc(s.next)}</dd>` : ''}
       ${a.about ? `<dt>About</dt><dd>${esc(a.about)}</dd>` : ''}
       ${a.wiki ? `<dt>📚 Wiki</dt><dd class="wiki">
-        <div class="wiki-head"><a href="#" data-wiki="" title="Open its index in Obsidian">${esc(a.wiki.short)}</a> <span class="meta">${a.wiki.pages} pages${a.wiki.vault ? '' : ' · not an Obsidian vault yet'}</span></div>
-        ${(a.wiki.recent || []).length ? `<div class="meta wiki-sub">Newest pages and reports</div>` + a.wiki.recent.map(r => `<a href="#" class="wiki-page" data-wiki="${esc(r.path)}" title="${esc(r.path)}: open in Obsidian">
+        <div class="wiki-head"><a href="#" data-wiki="" title="Read its index here">${esc(a.wiki.short)}</a> <span class="meta">${a.wiki.pages} pages${a.wiki.vault ? '' : ' · not an Obsidian vault yet'}</span></div>
+        ${(a.wiki.recent || []).length ? `<div class="meta wiki-sub">Newest pages and reports</div>` + a.wiki.recent.map(r => `<a href="#" class="wiki-page" data-wiki="${esc(r.path)}" title="${esc(r.path)}: read it here">
           <span class="wt">${/report|daily|brief|merged\.md$/i.test(r.path) ? '📊' : '📄'} ${esc(r.title)}</span><span class="meta">${esc(r.folder || '')}${r.folder ? ' · ' : ''}${ago(r.at)}</span></a>`).join('') : ''}
         ${(a.wiki.log || []).length ? `<div class="meta wiki-sub">Latest log entries</div>` + a.wiki.log.map(l => `<div class="wiki-log"><span class="meta">${esc(l.date)}</span> ${esc(l.what)}</div>`).join('') : ''}
       </dd>` : ''}
@@ -1009,7 +1076,7 @@ function openDrawer(a) {
     <div class="meta" style="margin-bottom:6px">Terminal (bottom of the screen at the last refresh)</div>
     <pre>${esc(a.screen)}</pre>`;
   $('#drawer').classList.add('open');
-  $('#drawer .x').onclick = closeDrawer;
+  $('#drawer [data-close]').onclick = closeDetails;
   dockDrawer();
   const el = $('#drawer');
   el.dataset.id = a.id;
@@ -1017,14 +1084,7 @@ function openDrawer(a) {
   fleet.markSelected();
 }
 function wireDrawer(a) {
-  $('#drawer').querySelectorAll('[data-wiki]').forEach(l => l.onclick = async e => {
-    e.preventDefault(); e.stopPropagation();
-    try {
-      const r = await fetch('/hv-fleet-action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id, action: 'wiki', path: l.dataset.wiki }) });
-      const j = await r.json();
-      toast(j.ok ? `📚 ${j.message}` : `${a.name}: ${j.message}`);
-    } catch (err) { toast('The fleet server is not answering: run `hivey agent-map fleet` again'); }
-  });
+  $('#drawer').querySelectorAll('[data-wiki]').forEach(l => l.onclick = e => { e.preventDefault(); e.stopPropagation(); readWiki(a, l.dataset.wiki); });
   $('#drawer').querySelectorAll('button[data-job]').forEach(b => b.onclick = e => { e.stopPropagation(); openJob(b.dataset.job); });
   $('#drawer').querySelectorAll('button[data-act]').forEach(b => b.onclick = e => {
     e.stopPropagation();
@@ -1035,7 +1095,121 @@ function wireDrawer(a) {
     armed(b, a, k);
   });
 }
-function closeDrawer() { $('#drawer').classList.remove('open'); selected = null; fleet.markSelected(); dockDrawer(); }
+function closeDrawer() { wikiView = null; $('#drawer').classList.remove('open'); selected = null; fleet.markSelected(); dockDrawer(); }
+// ✕ Close: the panel on this page; the hivey app's Details beside a chat (the app hides it) or in its own
+// window (the app closes that window when the page goes to /hv-close-details)
+function closeDetails() {
+  if (!DETAILS_ONLY) return closeDrawer();
+  if (window.parent !== window) return window.parent.postMessage({ hivey: 'close-details' }, '*');
+  window.close();
+  setTimeout(() => { location.href = '/hv-close-details'; }, 80);
+}
+// the panel's few actions: Open, Compact and Clear live on the agent's chat and card, not here
+function drawerExtras(a) {
+  const x = [];
+  if (a.claude_md?.over && !a.asleep) x.push(`<button data-act="clean-claude-md" data-confirm="Click again: Opus rewrites it, then the agent restarts" title="Opus rewrites its CLAUDE.md to about 30k chars (rules, paths, checks and status kept; original backed up), then the agent exits and resumes its conversation in its terminal (click twice)">🧽 Clean CLAUDE.md</button>`);
+  if (a.superapp && EMBED) x.push(`<button data-act="delete-chat" data-confirm="Click again to delete this chat" title="Delete this chat from the hivey app, and from Agents and Tasks (click twice)">🗑 Delete</button>`);
+  return x.length ? `<div class="actions">${x.join('')}</div>` : '';
+}
+
+// ---------------------------------------------------------------- 📚 wiki reader
+// A wiki page opens here in ⓘ Details, rendered (Obsidian-style callouts, [[links]], tables), so you stay
+// in the hivey app; ↗ Obsidian is one click away. Links to other pages of the wiki open here too.
+let wikiView = null;  // { id, path, back: [paths] }
+async function readWiki(a, path, push = true) {
+  const el = $('#drawer'), prev = wikiView?.id === a.id ? wikiView : null;
+  const back = prev ? (push ? [...prev.back, prev.path] : prev.back) : [];
+  let j;
+  try { j = await fleetCall(a, 'wiki-read', { path }); } catch (e) { j = { ok: false, message: String(e) }; }
+  if (!j.ok) return toast(`📚 ${j.message}`);
+  const m = j.message;
+  wikiView = { id: a.id, path: m.path, back, dir: m.path.includes('/') ? m.path.slice(0, m.path.lastIndexOf('/') + 1) : '' };
+  el.innerHTML = `<div class="dbar"><button data-wback title="${back.length ? 'The page before' : 'Back to its details'}">← ${back.length ? 'Back' : 'Details'}</button>
+      <span class="wcrumb" title="${esc(m.wiki)}/${esc(m.path)}">📚 ${esc(m.wiki)} / ${esc(m.path)}</span>
+      <button data-wobs title="Open this page in Obsidian">↗ Obsidian</button><button class="dclose" data-close title="Close the details (Esc)">✕ Close</button></div>
+    <article class="md">${mdToHtml(m.text)}</article>`;
+  el.classList.add('open'); el.scrollTop = 0; dockDrawer();
+  el.querySelector('[data-close]').onclick = closeDetails;
+  el.querySelector('[data-wback]').onclick = () => {
+    if (!wikiView.back.length) { wikiView = null; return openDrawer(a, true); }
+    const p = wikiView.back.pop(); readWiki(a, p, false);
+  };
+  el.querySelector('[data-wobs]').onclick = async () => { const r = await fleetCall(a, 'wiki', { path: wikiView.path }); toast(`📚 ${r.message}`); };
+  el.querySelectorAll('.md a[data-wlink]').forEach(l => l.onclick = e => { e.preventDefault(); readWiki(a, l.dataset.wlink); });
+}
+// Markdown to HTML for wiki pages (escaped first: nothing in a page runs). Frontmatter, headings, lists,
+// task boxes, quotes and > [!type] callouts, fenced code, tables, rules, links, [[wikilinks]], **bold**, *italic*, `code`.
+function mdToHtml(src) {
+  let text = String(src || '').replace(/\r\n?/g, '\n');
+  let front = '';
+  const fm = text.match(/^---\n([\s\S]*?)\n---\n/);
+  if (fm) { front = fm[1]; text = text.slice(fm[0].length); }
+  const inline = t => {
+    const codes = [];
+    t = esc(t).replace(/`([^`]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
+    t = t.replace(/!\[\[([^\]]+)\]\]/g, '<span class="meta">🖼 $1</span>')
+      .replace(/\[\[([^\]|#]+)(#[^\]|]*)?(?:\|([^\]]+))?\]\]/g, (_, n, h, l) => `<a href="#" data-wlink="[[${n.trim()}]]">${l || n.trim()}</a>`)
+      .replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, '<span class="meta">🖼 $1</span>')
+      .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, (_, l, u) => /^https?:/i.test(u) ? `<a href="${u}" target="_blank" rel="noopener">${l}</a>`
+        : /\.md(#.*)?$/i.test(u) ? `<a href="#" data-wlink="${(wikiView?.dir || '') + decodeURIComponent(u.replace(/#.*$/, ''))}">${l}</a>` : l)
+      .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>')
+      .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/__([^_]+)__/g, '<b>$1</b>')
+      .replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>').replace(/(^|[^\w])_([^_\s][^_]*)_(?!\w)/g, '$1<i>$2</i>')
+      .replace(/~~([^~]+)~~/g, '<s>$1</s>').replace(/==([^=]+)==/g, '<mark>$1</mark>');
+    return t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[+i])}</code>`).replace(/&amp;(#?\w+);/g, '&$1;');
+  };
+  const lines = text.split('\n'), out = [];
+  let i = 0;
+  const isTable = k => /^\s*\|.*\|\s*$/.test(lines[k] || '') && /^\s*\|?\s*:?-{2,}/.test(lines[k + 1] || '');
+  const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  while (i < lines.length) {
+    const l = lines[i];
+    let m;
+    if (/^\s*```/.test(l)) {
+      const body = []; i++;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) body.push(lines[i++]);
+      i++; out.push(`<pre><code>${esc(body.join('\n'))}</code></pre>`); continue;
+    }
+    if ((m = l.match(/^(#{1,6})\s+(.*)$/))) { out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); i++; continue; }
+    if (/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(l)) { out.push('<hr>'); i++; continue; }
+    if (isTable(i)) {
+      const head = cells(lines[i]); i += 2; const rows = [];
+      while (i < lines.length && /^\s*\|/.test(lines[i])) rows.push(cells(lines[i++]));
+      out.push(`<div class="tw"><table><thead><tr>${head.map(c => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      continue;
+    }
+    if (/^\s*>/.test(l)) {
+      const body = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) body.push(lines[i++].replace(/^\s*>\s?/, ''));
+      const c = body[0]?.match(/^\[!(\w+)\][+-]?\s*(.*)$/);
+      if (c) {
+        const kind = c[1].toLowerCase(), icon = { tip: '💡', note: '📝', info: 'ℹ️', warning: '⚠️', danger: '⛔', example: '🧪', quote: '❝', success: '✅', question: '❓', abstract: '📋', summary: '📋', important: '❗', caution: '⚠️', bug: '🐞', failure: '❌' }[kind] || '📌';
+        out.push(`<div class="callout ${esc(kind)}"><div class="ct">${icon} ${inline(c[2] || kind[0].toUpperCase() + kind.slice(1))}</div>${mdToHtml(body.slice(1).join('\n'))}</div>`);
+      } else out.push(`<blockquote>${mdToHtml(body.join('\n'))}</blockquote>`);
+      continue;
+    }
+    if (/^\s*([-*+]|\d+[.)])\s+/.test(l)) {
+      const ordered = /^\s*\d/.test(l), items = [];
+      while (i < lines.length && (/^\s*([-*+]|\d+[.)])\s+/.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length))) {
+        const it = lines[i++];
+        const mm = it.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
+        if (mm) items.push({ d: mm[1].length, t: mm[3] }); else items[items.length - 1].t += ' ' + it.trim();
+      }
+      const base = Math.min(...items.map(x => x.d));
+      out.push(`<${ordered ? 'ol' : 'ul'}>${items.map(x => {
+        const box = x.t.match(/^\[([ xX])\]\s+(.*)$/);
+        return `<li${x.d > base ? ' class="sub"' : ''}>${box ? `<span class="box">${box[1].trim() ? '☑' : '☐'}</span> ${inline(box[2])}` : inline(x.t)}</li>`;
+      }).join('')}</${ordered ? 'ol' : 'ul'}>`);
+      continue;
+    }
+    if (!l.trim()) { i++; continue; }
+    const para = [];
+    while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|\s*```|\s*>|\s*([-*+]|\d+[.)])\s+)/.test(lines[i]) && !isTable(i)) para.push(lines[i++]);
+    out.push(`<p>${para.map(inline).join('<br>')}</p>`);
+  }
+  const tags = front.match(/^tags:\s*(.*)$/m)?.[1];
+  return (front ? `<div class="front meta">${esc(front.split('\n').filter(x => /^(type|status|updated|created|date|source|tags):/i.test(x)).join(' · ') || (tags ? 'tags: ' + tags : ''))}</div>` : '') + out.join('\n');
+}
 
 // ?details=<id>: the page is just this agent's details, redrawn at each update (keeping your scroll)
 function renderDetailsOnly() {
@@ -1676,7 +1850,7 @@ function renderAll() {
   $('#board').style.display = ui.view === 'board' ? 'block' : 'none';
   showDash();
   showEvolve();
-  if (ui.view === 'fleet') { fleet.build(agents.filter(visible), data.sessions); fleet.resize(); }
+  if (ui.view === 'fleet') { fleet.build(agents.filter(a => visible(a) && a.role !== 'member'), data.sessions); fleet.resize(); }
   if (roomish()) renderRoom();
   if (ui.view === 'board') renderBoard();
   if (selected) { const a = agents.find(x => x.id === selected); if (a && $('#drawer').classList.contains('open')) openDrawer(a); }
@@ -2195,7 +2369,7 @@ addEventListener('keydown', e => {
   }
   if (e.target.matches('input, textarea, select')) { if (e.key === 'Escape') { e.target.value = ''; e.target.blur(); renderAll(); } return; }
   if (e.key === '/') { e.preventDefault(); $('#q').focus(); }
-  else if (e.key === 'Escape') closeDrawer();
+  else if (e.key === 'Escape') closeDetails();
   else if (e.key >= '1' && e.key <= String(VIEWS.length)) { ui.view = VIEWS[+e.key - 1]; save(); renderAll(); }
   else if (e.key === 'r') refreshNow();
   else if (e.key === 'f') fleet.fit();

@@ -193,6 +193,8 @@ def desks(hv: str, hs: dict | None = None) -> list[dict]:
     for a in agents:
         tok = a.get("tokens") or {}
         if tok.get("swarm") and tok.get("role") not in (None, "master"):
+            if tok.get("role") != "script" and a.get("pane_id") not in auto_panes:
+                out.append(member_desk(a, tok, hs, rooms))
             continue
         if a.get("pane_id") in auto_panes:  # Auto Mode's supervisor and workers: shown on their agent's card
             continue
@@ -220,6 +222,7 @@ def desks(hv: str, hs: dict | None = None) -> list[dict]:
             "team_sessions": team_sessions.get(swarm, []) if master else [],
             "focused": bool(a.get("focused")), "queued": bool(tok.get("queued")),
             "hibernated": bool(a.get("hibernated")),
+            **({"swarm": swarm} if master and swarm else {}),
         })
     for d in out:  # the only desk in a space is just the space
         if d["role"] == "session" and per_space.get(d["workspace"]) == 1:
@@ -230,10 +233,36 @@ def desks(hv: str, hs: dict | None = None) -> list[dict]:
         panes = json.loads(sh([hv, "pane", "list"], sock=sock) or "{}").get("result", {}).get("panes", [])
     except (ValueError, AttributeError):
         registered, panes = [], []
-    live_swarms = {(a.get("tokens") or {}).get("swarm") for a in agents} | set(adopted.values())
+    # a swarm is live while its coordinator runs (its workers alone keep running when the coordinator exits:
+    # then it shows as a stopped coordinator card with its live workers under it)
+    live_swarms = {(a.get("tokens") or {}).get("swarm") for a in agents
+                   if (a.get("tokens") or {}).get("role") == "master"} | set(adopted.values())
     for d in stopped_desks(registered, panes, agents, live_swarms, hs, rooms):
         out.append(d)
     return out
+
+
+def member_desk(a: dict, tok: dict, hs: dict, rooms: dict) -> dict:
+    """A swarm worker or critic as its own desk (its card stacks under its coordinator's on the page, and its
+    task under the coordinator's task). Named by its key: "pharma-assets-pipeline" is "pipeline"."""
+    swarm, ws = tok["swarm"], a.get("workspace_id", "")
+    room = rooms.get(ws, {"label": ws, "emoji": "🐝", "name": ws, "about": ""})
+    full = a.get("name") or tok.get("role") or "?"
+    key = full[len(swarm) + 1:] if full.startswith(swarm + "-") else full
+    sess = a.get("agent_session") or {}
+    title = re.sub(r"^\W+\s*", "", a.get("title") or "")
+    return {
+        "id": a.get("pane_id") if hs.get("default") else f"{hs['name']}/{a.get('pane_id')}",
+        "pane": a.get("pane_id"), "hv_session": hs["name"], "sock": hs.get("socket"), "workspace": ws,
+        "space": room["name"], "space_label": room["label"], "emoji": room["emoji"], "about": "",
+        "name": key, "role": "member", "swarm": swarm, "agent_key": key, "swarm_role": tok.get("role"),
+        "cli": CLIS.get(a.get("agent"), a.get("agent") or "?"), "cli_id": a.get("agent"),
+        "status": a.get("agent_status") or "unknown", "cwd": short(a.get("foreground_cwd") or a.get("cwd")),
+        "folder": a.get("foreground_cwd") or a.get("cwd"), "session": sess.get("value"),
+        "model_hint": title.rsplit("·", 1)[-1].strip() if "·" in title else "",
+        "team": [], "team_working": 0, "focused": bool(a.get("focused")), "queued": bool(tok.get("queued")),
+        "hibernated": bool(a.get("hibernated")),
+    }
 
 
 def _real(path: str | None) -> str:
@@ -247,8 +276,9 @@ def stopped_desks(registered: list, panes: list, agents: list, live_swarms: set,
 
     Never trust `swarm list`'s "gone" or the manifest's pane id: manifests are per folder and shared by every
     hivey session, so a recorded pane id can be stale or belong to another agent (founder-playbook recorded
-    wM:p1 while it sat in wB:p1 of session jose, 2026-12-04). A swarm counts as live when any running agent
-    carries its swarm token or works in its root folder; only otherwise is it stopped."""
+    wM:p1 while it sat in wB:p1 of session jose, 2026-12-04). A swarm counts as live when its coordinator runs
+    (live_swarms: master token or adopted) or an agent works in its root folder; only otherwise is it stopped.
+    Its workers may still run: they stack under this stopped coordinator card."""
     live_folders = {_real(a.get("foreground_cwd") or a.get("cwd")) for a in agents}
     out = []
     for s in registered:
@@ -1033,7 +1063,7 @@ def _run(hv: str, model: str, use_llm: bool, quick: bool = False) -> int:
     people = collect(hv, sessions)
     sched = swarm_schedules(sessions)
     for d in people:  # the swarm's schedules go on its master's card (not on its extra sessions)
-        got = sched.get((d.get("hv_session"), d.get("workspace"))) if d.get("role") != "session" else None
+        got = sched.get((d.get("hv_session"), d.get("workspace"))) if d.get("role") not in ("session", "member") else None
         if got:
             d["schedules"] = got
     try:

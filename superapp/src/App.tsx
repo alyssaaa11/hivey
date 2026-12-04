@@ -197,6 +197,12 @@ function AgentDetails({ id }: { id: string }) {
 function AgentView({ a, detailsMode, openDetails, onMoved }: { a: AgentChat; detailsMode: string; openDetails?: boolean; onMoved?: (pane: string) => void }) {
   const [moving, setMoving] = useState<"ask" | "busy" | null>(null);
   const [showDetails, setShowDetails] = useState(!!openDetails); // only when asked for (ⓘ Details here or on its card)
+  // ✕ Close inside the Details panel beside the chat (the fleet page in its iframe asks to be hidden)
+  useEffect(() => {
+    const onClose = (e: MessageEvent) => { if (e.data && e.data.hivey === "close-details") setShowDetails(false); };
+    window.addEventListener("message", onClose);
+    return () => window.removeEventListener("message", onClose);
+  }, []);
   const [chat, setChat] = useState<Chat>({ messages: [] });
   const [note, setNote] = useState<string | null>(null);
   // The question it waits on in its terminal (its log often gets it only once answered).
