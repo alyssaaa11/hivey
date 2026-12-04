@@ -47,9 +47,10 @@ if (EMBED) document.documentElement.classList.add('embed');
   if (v) { q.delete('view'); history.replaceState(null, '', location.pathname + (q.size ? '?' + q : '')); } }
 ui.filter = null;  // a status filter lasts until reload: a reload always shows every agent
 if (ui.toon === undefined) ui.toon = false;
-const save = () => localStorage.setItem('hv-fleet-ship', JSON.stringify({ view: ui.view, roomTab: ui.roomTab, voice: ui.voice, toon: ui.toon, music: ui.music, ships: ui.ships, spots: ui.spots, hvSession: ui.hvSession, pinnedSessions: ui.pinnedSessions, sessionLabels: ui.sessionLabels, taskTab: ui.taskTab, roomTheme: ui.roomTheme, tasksTheme: ui.tasksTheme, pageThemes: ui.pageThemes, space: ui.space, track: ui.track }));
+const save = () => localStorage.setItem('hv-fleet-ship', JSON.stringify({ view: ui.view, roomTab: ui.roomTab, voice: ui.voice, toon: ui.toon, music: ui.music, ships: ui.ships, spots: ui.spots, favs: ui.favs, hvSession: ui.hvSession, pinnedSessions: ui.pinnedSessions, sessionLabels: ui.sessionLabels, taskTab: ui.taskTab, roomTheme: ui.roomTheme, tasksTheme: ui.tasksTheme, pageThemes: ui.pageThemes, space: ui.space, track: ui.track }));
 // ship positions also live on the fleet server, so every browser opens the fleet where you left it
 const saveWalls = () => { save(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ walls: ui.walls || {}, wall_names: ui.wallNames || {} }) }).catch(() => {}); };
+const saveFavs = () => { save(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ favorites: ui.favs || [] }) }).catch(() => {}); };
 const saveSpots = () => { save(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ spots: ui.spots || {} }) }).catch(() => {}); };
 const saveShips = () => { save(); fetch('/hv-fleet-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ships: ui.ships || {} }) }).catch(() => {}); };
 
@@ -408,7 +409,7 @@ function taskLabel(t) {
 function taskTile(t) {
   const a = t.a;
   return `<button class="tile task ${tone(a)}${t.mine ? '' : ' auto'}${roomPick === a.id ? ' picked' : ''}" data-pick="${esc(a.id)}" title="${esc(a.name)}${t.mine ? ' · you asked: ' + esc(saidText(a.you_said)) : ' · ran on its own'}${a.task_log?.title ? ' · title written by the agent' : ''}">
-    ${schedBadge(a)}<span class="tw">${esc(a.emoji)} ${esc(a.name)}</span><span class="tt">${esc(taskTitle(t))}</span>
+    ${schedBadge(a)}${favBtn(a)}<span class="tw">${esc(a.emoji)} ${esc(a.name)}</span><span class="tt">${esc(taskTitle(t))}</span>
     <span class="sl"><i></i>${t.group === 'scheduled' ? schedLine(a) : taskLabel(t)}</span></button>`;
 }
 // the Tasks room's tabs: how far back to look, and whether agents that ran on their own count
@@ -499,8 +500,17 @@ function roomTile(a, sub = false, pin = '') {
   const t = tone(a);
   const label = sub ? (a.name.split(' · ').slice(1).join(' · ') || a.name) : a.name;
   return `<button class="tile ${t}${sub ? ' sub' : ''}${roomPick === a.id ? ' picked' : ''}"${pin} data-pick="${esc(a.id)}" title="${esc(a.name)}: ${esc(a.summary?.bubble || '')}">
-    ${a.auto && !sub ? `<span class="autobadge" title="Auto Mode: ${esc(autoLeft(a))} left">🤖</span>` : sub ? '' : schedBadge(a)}${sub ? '' : newBtn(a)}<span class="ic">${esc(a.emoji)}</span><span class="nm">${esc(label)}</span>
+    ${a.auto && !sub ? `<span class="autobadge" title="Auto Mode: ${esc(autoLeft(a))} left">🤖</span>` : sub ? '' : schedBadge(a)}${sub ? '' : newBtn(a) + favBtn(a)}<span class="ic">${esc(a.emoji)}</span><span class="nm">${esc(label)}</span>
     <span class="sl"><i></i>${sub ? '' : toneLabel(a)}</span></button>`;
+}
+// ⭐ on a card: star the agent (all its sessions) and a copy of its card shows in the Favorites row above
+// the walls; click the star again (on either copy) and it leaves that row
+const isFav = a => (ui.favs || []).includes(baseName(a));
+const favBtn = a => `<span class="favb${isFav(a) ? ' on' : ''}" role="button" data-fav="${esc(a.id)}" title="${isFav(a) ? 'Remove from Favorites' : 'Add to Favorites: a copy stays in the row above the walls'}">${isFav(a) ? '★' : '☆'}</span>`;
+function toggleFav(a) {
+  const k = baseName(a), f = ui.favs || [];
+  ui.favs = f.includes(k) ? f.filter(x => x !== k) : [...f, k];
+  saveFavs(); renderRoom();
 }
 // ＋ on a card: start one more session of that agent, fresh, in a new tab of its space (not for hivey app
 // chats or sessions outside hivey: there is no space to open it in)
@@ -742,15 +752,20 @@ function renderRoom() {
   groups.forEach(g => ((chosen(g) ? chosen(g) === 'left' : spotOf(g) ? spotOf(g).w === 'left' : coding(g)) ? left : right).push(g));
   const nOf = list => list.reduce((n, g) => n + g.length, 0);
   const pick = here.find(a => a.id === roomPick);
+  // ⭐ Favorites: a copy of each starred agent's card (its top session) in a row above the walls
+  const favs = groups.filter(g => isFav(g[0]));
+  const favRow = favs.length ? `<div class="favs"><div class="fhead"><span class="wico">⭐</span><span class="wname">Favorites</span><span class="wcnt">${favs.length}</span></div>
+      <div class="frow">${favs.map(g => tasksMode ? taskTile(taskOf.get(g[0].id)) : roomTile(g[0])).join('')}</div></div>` : '';
   const room = $('#room');
   room.innerHTML = `<div class="rtabs">${sessPicker()}${tasksMode ? taskTabs(allTasks) : ROOM_TABS.map(([k, label, tip]) =>
       `<button data-rtab="${k}" class="${ui.roomTab === k ? 'on' : ''}" data-tip="${esc(tip)}">${label} <b>${counts[k]}</b></button>`).join('')}
       ${!tasksMode && Object.keys(ui.spots || {}).length ? '<button data-unpin class="vt" title="Forget where you dragged the cards: every card goes back to its automatic place">↺ Auto layout</button>' : ''}
       <select data-theme class="vt rtheme" title="This view's backdrop (Agents and Tasks each keep their own)">${ROOM_THEMES.map(([k, label]) => `<option value="${k}"${roomTheme()[0] === k ? ' selected' : ''}>${label}</option>`).join('')}</select>
       <button data-voicetoggle class="vt ${ui.voice ? 'on' : ''}" title="Agents say what they want when you bring them to the middle (local voice)">${ui.voice ? '🔊 Voice on' : '🔇 Voice off'}</button></div>
-    <div class="scene${pick ? ' has' : ''}${roomTheme()[0] !== 'grid' ? ' themed' : ''}" data-room="${roomTheme()[0]}" style="--acc:${roomTheme()[2]};--rx:${roomTilt.x + roomView.pitch}deg;--ry:${roomTilt.y + roomView.yaw}deg;--rz:${roomView.zoom}px;--rxn:${roomTilt.x + roomView.pitch};--ryn:${roomTilt.y + roomView.yaw};--rzn:${roomView.zoom}${pick ? `;--fc:${TONE_RGB[tone(pick)]}` : ''}">
+    <div class="scene${pick ? ' has' : ''}${favs.length ? ' hasfav' : ''}${roomTheme()[0] !== 'grid' ? ' themed' : ''}" data-room="${roomTheme()[0]}" style="--acc:${roomTheme()[2]};--rx:${roomTilt.x + roomView.pitch}deg;--ry:${roomTilt.y + roomView.yaw}deg;--rz:${roomView.zoom}px;--rxn:${roomTilt.x + roomView.pitch};--ryn:${roomTilt.y + roomView.yaw};--rzn:${roomView.zoom}${pick ? `;--fc:${TONE_RGB[tone(pick)]}` : ''}">
       ${roomTheme()[0] !== 'grid' ? `<div class="backdrop" style="background-image:url('${bgUrl(roomTheme()[0])}')"></div>` : ''}
       <div class="shell"><div class="ceiling"></div><div class="backwall"></div><div class="floor"></div></div>
+      ${favRow}
       <div class="rig">
         <div class="wall left" data-wall="left">${wallHead('left', '💻', nOf(left), 'Agents whose current task is about code: writing, fixing, building, deploying (or that you put here)')}${left.map(cluster).join('')}</div>
         <div class="center${pick ? ' ' + tone(pick) : ''}"><div class="beam"></div><div class="parts">${PARTS}</div>
@@ -844,6 +859,11 @@ function renderRoom() {
     b.addEventListener('pointerdown', e => e.stopPropagation());  // not a card drag
     b.addEventListener('dblclick', e => e.stopPropagation());
     b.addEventListener('click', e => { e.stopPropagation(); const a = agents.find(x => x.id === b.dataset.new); if (a) newSession(a, b); });
+  });
+  room.querySelectorAll('[data-fav]').forEach(b => {
+    b.addEventListener('pointerdown', e => e.stopPropagation());  // not a card drag
+    b.addEventListener('dblclick', e => e.stopPropagation());
+    b.addEventListener('click', e => { e.stopPropagation(); const a = agents.find(x => x.id === b.dataset.fav); if (a) toggleFav(a); });
   });
   room.querySelectorAll('[data-pick]').forEach(b => {
     b.onclick = e => {
@@ -2208,6 +2228,10 @@ post('/hv-fleet-refresh', { load: true }).then(j => {
   if (Array.isArray(j.pinned_sessions) && JSON.stringify(j.pinned_sessions) !== JSON.stringify(ui.pinnedSessions || [])) {
     if (j.pinned_sessions.length || !(ui.pinnedSessions || []).length) { ui.pinnedSessions = j.pinned_sessions; save(); if (data) renderAll(); }
     else savePins();  // first time: hand this browser's pins to the server
+  }
+  if (Array.isArray(j.favorites) && JSON.stringify(j.favorites) !== JSON.stringify(ui.favs || [])) {  // stars from another browser
+    if (j.favorites.length || !(ui.favs || []).length) { ui.favs = j.favorites; save(); if (data && roomish()) renderRoom(); }
+    else saveFavs();  // first time: hand this browser's stars to the server
   }
   for (const [key, field] of [['walls', 'walls'], ['wall_names', 'wallNames']]) {  // wall choices and names from another browser
     if (j[key] && typeof j[key] === 'object' && JSON.stringify(j[key]) !== JSON.stringify(ui[field] || {})) {

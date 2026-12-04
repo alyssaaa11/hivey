@@ -181,6 +181,15 @@ def clean_walls(walls: object) -> dict:
     return dict(list(out.items())[:300])
 
 
+def clean_favorites(names: object) -> list:
+    """The agents you starred in the fleet room (⭐ on a card): agent names, no repeats, at most 100."""
+    out = []
+    for n in names if isinstance(names, list) else []:
+        if isinstance(n, str) and 0 < len(n) <= 120 and n not in out:
+            out.append(n)
+    return out[:100]
+
+
 def clean_wall_names(names: object) -> dict:
     """{"left"|"right": name}: what you renamed the room's walls to (double-click a wall's title)."""
     out = {}
@@ -1387,6 +1396,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     cur["walls"] = clean_walls(req["walls"])
                 if "wall_names" in req:  # the names you gave the room's two walls
                     cur["wall_names"] = clean_wall_names(req["wall_names"])
+                if "favorites" in req:  # the agents you starred in the fleet room
+                    cur["favorites"] = clean_favorites(req["favorites"])
                 if "session_labels" in req:  # the names you gave hivey sessions on the fleet pages (✎ Rename)
                     cur["session_labels"] = clean_labels(req["session_labels"])
                 if "pinned_sessions" in req:  # the hivey sessions pinned as buttons beside the session picker
@@ -1459,7 +1470,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     threading.Thread(target=profile_terminals, daemon=True).start()
                 return self.answer(200, json.dumps({"ok": True, "every": fleet_every(), "space": cur.get("space"), "track": cur.get("track"),
                                                     "ships": cur.get("ships", {}),
-                                                    "spots": clean_spots(cur.get("spots")), "walls": clean_walls(cur.get("walls")), "wall_names": clean_wall_names(cur.get("wall_names")), "pinned_sessions": clean_pinned(cur.get("pinned_sessions")), "session_labels": clean_labels(cur.get("session_labels")),
+                                                    "spots": clean_spots(cur.get("spots")), "walls": clean_walls(cur.get("walls")), "wall_names": clean_wall_names(cur.get("wall_names")), "favorites": clean_favorites(cur.get("favorites")), "pinned_sessions": clean_pinned(cur.get("pinned_sessions")), "session_labels": clean_labels(cur.get("session_labels")),
                                                     "room_theme": cur.get("room_theme"),
                                                     "tasks_theme": cur.get("tasks_theme"),
                                                     "page_themes": cur.get("page_themes") or {},
@@ -1480,7 +1491,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.answer(200, json.dumps({"ok": True, "started": True, "every": every,
                                                 "space": fleet_settings().get("space"), "track": fleet_settings().get("track"),
                                                 "ships": clean_ships(fleet_settings().get("ships")),
-                                                "spots": clean_spots(fleet_settings().get("spots")), "walls": clean_walls(fleet_settings().get("walls")), "wall_names": clean_wall_names(fleet_settings().get("wall_names")), "pinned_sessions": clean_pinned(fleet_settings().get("pinned_sessions")), "session_labels": clean_labels(fleet_settings().get("session_labels")),
+                                                "spots": clean_spots(fleet_settings().get("spots")), "walls": clean_walls(fleet_settings().get("walls")), "wall_names": clean_wall_names(fleet_settings().get("wall_names")), "favorites": clean_favorites(fleet_settings().get("favorites")), "pinned_sessions": clean_pinned(fleet_settings().get("pinned_sessions")), "session_labels": clean_labels(fleet_settings().get("session_labels")),
                                                 "room_theme": fleet_settings().get("room_theme"),
                                                 "tasks_theme": fleet_settings().get("tasks_theme"),
                                                 "page_themes": fleet_settings().get("page_themes") or {},
