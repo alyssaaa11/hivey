@@ -701,6 +701,39 @@ fn demo_dir(app: tauri::AppHandle) -> Result<String, String> {
     Ok(dir.display().to_string())
 }
 
+/// Saves an image pasted into a chat box (raw bytes; `x-ext` header png/jpg/gif/webp/tiff) as
+/// /tmp/hivey-pastes/paste-<ms>.<ext> and returns its path. The prompt then names the file, which
+/// Claude Code reads like any image path.
+#[tauri::command]
+fn save_pasted_image(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("expected the image bytes".into());
+    };
+    if data.is_empty() || data.len() > 40 * 1024 * 1024 {
+        return Err("image is empty or larger than 40 MB".into());
+    }
+    let ext = request.headers().get("x-ext").and_then(|v| v.to_str().ok()).unwrap_or("png");
+    let ext = match ext {
+        "png" | "jpg" | "gif" | "webp" | "tiff" => ext,
+        "jpeg" => "jpg",
+        _ => return Err(format!("unsupported image type {ext}")),
+    };
+    let dir = PathBuf::from("/tmp/hivey-pastes");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let mut path = dir.join(format!("paste-{ms}.{ext}"));
+    let mut n = 1;
+    while path.exists() {
+        path = dir.join(format!("paste-{ms}-{n}.{ext}"));
+        n += 1;
+    }
+    std::fs::write(&path, data).map_err(|e| e.to_string())?;
+    Ok(path.display().to_string())
+}
+
 /// Appends a line from the UI to ~/Library/Logs/superapp/ui.log (blocked loads, render problems).
 #[tauri::command]
 fn ui_log(line: String) {
@@ -1118,6 +1151,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             home,
+            save_pasted_image,
             claude_send,
             claude_stop,
             hivey_agents,

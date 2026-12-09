@@ -50,6 +50,8 @@ export function mediaUrl(src: string): string {
 }
 
 export const api = {
+  /** Saves pasted image bytes to /tmp/hivey-pastes and returns the file's path. */
+  savePastedImage: (bytes: Uint8Array, ext: string) => invoke<string>("save_pasted_image", bytes, { headers: { "x-ext": ext } }),
   claudeSend: (a: {
     chatId: string;
     prompt: string;

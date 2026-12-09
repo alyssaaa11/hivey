@@ -72,21 +72,74 @@ function BackButton({ floating }: { floating?: boolean }) {
 
 // ---------- composer ----------
 
-function Composer({ onSend, busy, onStop, placeholder, queueWhileBusy }: { onSend: (t: string) => void; busy?: boolean; onStop?: () => void; placeholder: string; queueWhileBusy?: boolean }) {
+const IMAGE_EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/tiff": "tiff" };
+
+function Composer({ onSend, busy, onStop, placeholder, queueWhileBusy, imagePaste }: { onSend: (t: string) => void; busy?: boolean; onStop?: () => void; placeholder: string; queueWhileBusy?: boolean; imagePaste?: boolean }) {
   const [text, setText] = useState("");
+  /** Pasted images: their saved path (as written in the text) and a preview. */
+  const [images, setImages] = useState<{ path: string; url: string }[]>([]);
+  const [pasteNote, setPasteNote] = useState<string | null>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const shown = images.filter((i) => text.includes(i.path));
   const send = () => {
     const t = text.trim();
     if (!t || (busy && !queueWhileBusy)) return;
     onSend(t);
     setText("");
+    images.forEach((i) => URL.revokeObjectURL(i.url));
+    setImages([]);
+  };
+  /** An image on the clipboard (a screenshot) is saved to a file and its path goes in at the cursor:
+   *  Claude Code reads image paths named in a prompt. */
+  const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!imagePaste) return;
+    const files = Array.from(e.clipboardData.items)
+      .filter((it) => it.kind === "file" && IMAGE_EXT[it.type])
+      .map((it) => it.getAsFile())
+      .filter((f): f is File => !!f);
+    if (!files.length) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    const start = el.selectionStart, end = el.selectionEnd;
+    setPasteNote("saving image…");
+    Promise.all(files.map(async (f) => {
+      const path = await api.savePastedImage(new Uint8Array(await f.arrayBuffer()), IMAGE_EXT[f.type]);
+      return { path, url: URL.createObjectURL(f) };
+    })).then((saved) => {
+      setPasteNote(null);
+      setImages((cur) => [...cur, ...saved]);
+      const insert = saved.map((s) => s.path).join(" ");
+      setText((cur) => {
+        const before = cur.slice(0, start), after = cur.slice(end);
+        const lead = before && !/\s$/.test(before) ? " " : "";
+        const trail = /^\s/.test(after) ? "" : " ";
+        const pos = before.length + lead.length + insert.length + trail.length;
+        requestAnimationFrame(() => area.current?.setSelectionRange(pos, pos));
+        return `${before}${lead}${insert}${trail}${after}`;
+      });
+    }, (err) => setPasteNote(`image not pasted: ${err}`));
   };
   return (
+    <div className="composer-wrap">
+      {(shown.length > 0 || pasteNote) && (
+        <div className="composer-images">
+          {shown.map((i) => (
+            <span key={i.path} className="composer-image" title={i.path}>
+              <img src={i.url} alt="" />
+              <button className="link" title="Remove this image" onClick={() => setText((cur) => cur.replace(i.path, "").replace(/ {2,}/g, " "))}>×</button>
+            </span>
+          ))}
+          {pasteNote && <span className="muted small">{pasteNote}</span>}
+        </div>
+      )}
     <div className="composer">
       <textarea
+        ref={area}
         value={text}
         placeholder={placeholder}
         rows={Math.min(10, Math.max(2, text.split("\n").length))}
         onChange={(e) => setText(e.target.value)}
+        onPaste={onPaste}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
@@ -101,6 +154,7 @@ function Composer({ onSend, busy, onStop, placeholder, queueWhileBusy }: { onSen
       ) : (
         <button className="primary" onClick={send} disabled={busy || !text.trim()}>Send</button>
       )}
+    </div>
     </div>
   );
 }
@@ -174,7 +228,7 @@ function ClaudeView({ c, update, onSend, onStop }: {
           ))}
         </div>
       )}
-      <Composer onSend={onSend} busy={c.chat.busy} onStop={onStop} queueWhileBusy placeholder="Enter your prompt here…" />
+      <Composer onSend={onSend} busy={c.chat.busy} onStop={onStop} queueWhileBusy imagePaste placeholder="Enter your prompt here…" />
     </div>
   );
 }
@@ -315,6 +369,7 @@ function AgentView({ a, detailsMode, openDetails, onMoved }: { a: AgentChat; det
         </div>
       ) : (
       <Composer
+        imagePaste
         onSend={(t) => send(explainBtn && !pending ? withExplain(t, explainBtn.prompt) : t)}
         busy={!!pending && !typedAnswer}
         placeholder={pending ? (typedAnswer ? "Type your own answer to the question above…" : "Answer the question above…") : "Enter your prompt here…"}
