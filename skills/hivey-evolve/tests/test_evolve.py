@@ -1290,7 +1290,7 @@ class ReviewVerdictNoiseTests(Base):
         self.assertEqual(self.ev.noise_reason(f), "review verdict")
 
     def test_critic_crash_still_counts(self):
-        f = self.fact("python3 evolve.py critic review --item 2026-12-02#2", "Exit code 1\nTraceback (most recent call last):\n  File x")
+        f = self.fact("hivey evolve critic review --item 2026-12-02#2", "Exit code 1\nTraceback (most recent call last):\n  File x")
         self.assertIsNone(self.ev.noise_reason(f))
 
     def test_check_ok_with_shell_error_still_counts(self):
@@ -1302,7 +1302,7 @@ class ReviewVerdictNoiseTests(Base):
         self.assertIsNone(self.ev.noise_reason(f))
 
     def test_verdict_then_traceback_still_counts(self):
-        f = self.fact("python3 evolve.py critic review --item 2026-12-02#5",
+        f = self.fact("python3 ~/.claude/skills/hivey-evolve/scripts/evolve.py critic review --item 2026-12-02#5",
                       'Exit code 1\n{"verdict": "block", "answers": []}\nTraceback (most recent call last):\n  File x')
         self.assertIsNone(self.ev.noise_reason(f))
 
@@ -1313,12 +1313,12 @@ class ReviewVerdictNoiseTests(Base):
 
     def test_cut_verdict_is_set_aside(self):
         body = '{\n "verdict": "block",\n "answers": [\n  {\n   "n": 1,\n   "answer": "no",\n   "evidence": "The diff loos\u2026'
-        f = self.fact("python3 evolve.py critic review --item 2026-12-09#2", "Exit code 1\n" + body)
+        f = self.fact("hivey evolve critic review --item 2026-12-09#2", "Exit code 1\n" + body)
         self.assertEqual(self.ev.noise_reason(f), "review verdict")
 
     def test_cut_output_with_other_lines_still_counts(self):
         body = '{\n "verdict": "block",\n "answers": [\nTraceback (most recent call last):\n  File "x", line 1\u2026'
-        f = self.fact("python3 evolve.py critic review --item 2026-12-09#2", "Exit code 1\n" + body)
+        f = self.fact("hivey evolve critic review --item 2026-12-09#2", "Exit code 1\n" + body)
         self.assertIsNone(self.ev.noise_reason(f))
 
     def test_changes_line_with_failed_check_still_counts(self):
@@ -1332,7 +1332,16 @@ class ReviewVerdictNoiseTests(Base):
 
     def test_cut_verdict_with_odd_last_line_still_counts(self):
         body = '{\n "verdict": "block",\n "answers": [\n  {\nTraceback (most rec\u2026'
-        f = self.fact("python3 evolve.py critic review --item 2026-12-09#2", "Exit code 1\n" + body)
+        f = self.fact("hivey evolve critic review --item 2026-12-09#2", "Exit code 1\n" + body)
+        self.assertIsNone(self.ev.noise_reason(f))
+
+    def test_critic_words_in_another_command_still_count(self):
+        f = self.fact("python3 app.py --title 'critic review'", 'Exit code 1\n{"verdict": "block", "answers": []}')
+        self.assertIsNone(self.ev.noise_reason(f))
+
+    def test_verdict_with_other_exit_code_still_counts(self):
+        f = self.fact("hivey evolve critic review --item 2026-12-09#2", 'Exit code 2\n{"verdict": "block", "answers": []}')
+        f["exit_code"] = 2
         self.assertIsNone(self.ev.noise_reason(f))
 
 

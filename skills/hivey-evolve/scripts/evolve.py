@@ -306,8 +306,11 @@ NOISE_RULES = [
 def is_review_verdict(f: dict) -> bool:
     """True only when the whole output is a reviewer's answer: a `critic review` command printing just its JSON verdict,
     or the single line fresh_review.py prints, 'CHANGES: <label> rN, N defect(s) from N fresh critic(s), check exit 0 → <file>.md'."""
-    out = re.sub(r"^Exit code \d+\s*", "", f.get("error", "")).strip()
-    if re.search(r"\bcritic review\b", f.get("command", "")) and out.startswith("{"):
+    if f.get("exit_code") != 1 or not f.get("error", "").startswith("Exit code 1"):  # a block answer exits 1; other codes count
+        return False
+    out = re.sub(r"^Exit code 1\s*", "", f.get("error", "")).strip()
+    if re.search(r"(^|[\s;&|(])(python3?\s+(-I\s+)?['\"]?\S*/hivey-evolve/scripts/evolve\.py['\"]?|hivey\s+evolve)\s+critic\s+review\b",
+                 f.get("command", "")) and out.startswith("{"):
         try:
             v = json.loads(out)
         except ValueError:  # facts keep 900 characters, so a long verdict arrives cut: every visible line must be its JSON
