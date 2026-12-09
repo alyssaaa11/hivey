@@ -670,6 +670,23 @@ fn live_agent_pane(agents: &[Value]) -> Option<&str> {
         .find_map(|agent| agent["pane_id"].as_str())
 }
 
+/// The dead addon entries worth reopening: one per (plugin, entrypoint), none for an addon that
+/// already runs. Pure, so it is unit-tested.
+fn unique_dead_addons(alive: &[Value], dead: Vec<Value>) -> Vec<Value> {
+    let spec = |addon: &Value| (addon["plugin"].clone(), addon["entrypoint"].clone());
+    let mut seen: Vec<(Value, Value)> = alive.iter().map(spec).collect();
+    dead.into_iter()
+        .filter(|addon| {
+            let key = spec(addon);
+            let fresh = !seen.contains(&key);
+            if fresh {
+                seen.push(key);
+            }
+            fresh
+        })
+        .collect()
+}
+
 /// Reopens recorded addons whose pane no longer runs them (gone after a restart).
 fn reopen_addons(manifest: &mut Value, slug: &str, root: &Path, beside: &str) -> usize {
     let recorded: Vec<Value> = manifest["addons"].as_array().cloned().unwrap_or_default();
@@ -686,7 +703,14 @@ fn reopen_addons(manifest: &mut Value, slug: &str, root: &Path, beside: &str) ->
             .as_str()
             .is_some_and(|pane| alive_in(addon, pane))
     });
+    // hivey: one entry per addon. Duplicates (a relaunch on a running agent used to add one each time)
+    // would each reopen a copy, and the copies replace each other, leaving dead entries behind.
+    let duplicates = dead.len();
+    let dead = unique_dead_addons(&alive, dead);
     if dead.is_empty() {
+        if duplicates > 0 {
+            manifest["addons"] = json!(alive);
+        }
         return 0;
     }
     // The addon may still run in a pane whose id changed: adopt it instead of opening a copy.
@@ -753,6 +777,22 @@ fn reopen_addons(manifest: &mut Value, slug: &str, root: &Path, beside: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reopens_each_addon_once() {
+        let relay = |pane: &str| json!({ "plugin": "hivey.slack-relay", "entrypoint": "relay", "pane_id": pane });
+        let dash = json!({ "plugin": "hivey.dashboard", "entrypoint": "main", "pane_id": "w1:p9" });
+        // three dead copies of the same relay: one is reopened
+        let kept = unique_dead_addons(
+            &[],
+            vec![relay("w1:p1"), relay("w1:p2"), dash.clone(), relay("w1:p3")],
+        );
+        assert_eq!(kept, vec![relay("w1:p1"), dash]);
+        // the relay still runs elsewhere: its dead copies are dropped
+        assert!(
+            unique_dead_addons(&[relay("w1:p4")], vec![relay("w1:p1"), relay("w1:p2")]).is_empty()
+        );
+    }
 
     #[test]
     fn recognizes_this_swarms_running_addon() {

@@ -1006,6 +1006,39 @@ def new_session(exe: str, sock: str | None, desk: dict, embed: bool = False) -> 
     return True, {"pane": pane, "text": text}
 
 
+def running_agent_pane(exe: str, sock: str | None, slug: str, key: str) -> str:
+    """The pane of a registered agent whose CLI runs now (`hivey agent list`), or "" when it doesn't."""
+    try:
+        swarms = json.loads(hv(exe, sock, "swarm", "list", "--json", timeout=15).stdout or "{}").get("swarms") or []
+        sw = next((x for x in swarms if x.get("slug") == slug), {})
+        pane = next((a.get("pane_id") or "" for a in sw.get("agents") or [] if a.get("key") == key), "")
+        if not pane:
+            return ""
+        out = json.loads(hv(exe, sock, "agent", "list", timeout=15).stdout or "{}")
+        agents = (out.get("result") or {}).get("agents") or []
+    except (ValueError, AttributeError, subprocess.SubprocessError):
+        return ""
+    return pane if any(a.get("pane_id") == pane and a.get("agent") for a in agents) else ""
+
+
+def stale_stopped(exe: str) -> bool:
+    """A desk the fleet page shows as stopped whose agent runs now (the pass saw it while hivey was starting):
+    one `hivey agent list` per session, no model, so the page can refresh it without waiting for its clock."""
+    try:
+        desks = [a for a in json.loads(FLEET_JSON.read_text()).get("agents", []) if a.get("stopped") and a.get("pane")]
+    except (OSError, ValueError):
+        return False
+    for sock in {d.get("sock") or None for d in desks}:
+        try:
+            out = json.loads(hv(exe, sock, "agent", "list", timeout=10).stdout or "{}")
+        except (ValueError, subprocess.SubprocessError):
+            continue
+        live = {a.get("pane_id") for a in (out.get("result") or {}).get("agents") or [] if a.get("agent")}
+        if any(d.get("pane") in live for d in desks if (d.get("sock") or None) == sock):
+            return True
+    return False
+
+
 def restart_stopped(exe: str, desk: dict, embed: bool = False) -> tuple[bool, str | dict]:
     """Open on a stopped desk (a registered agent whose CLI exited): `hivey swarm relaunch <swarm> <agent>`
     on its session restarts it in the shell left in its folder, continuing its conversation. Returns
@@ -1014,6 +1047,14 @@ def restart_stopped(exe: str, desk: dict, embed: bool = False) -> tuple[bool, st
     if not slug or not key:
         return False, "could not tell which agent this is"
     sock = desk.get("sock") or None
+    # The page's snapshot can be stale (taken while hivey was starting, or with refresh on reload only):
+    # an agent that runs again just opens. Relaunching it would fail ("already running") and restart its addons.
+    live = running_agent_pane(exe, sock, slug, key)
+    if live:
+        if not embed:
+            focus_pane_tab(exe, sock, live)
+            raise_terminal(desk.get("hv_session"))
+        return True, {"pane": live, "text": "it is running"}
     p = hv(exe, sock, "swarm", "relaunch", slug, key, timeout=90)
     said = (p.stderr or p.stdout or "").strip()
     if p.returncode != 0 or "already running" in said or "nothing to relaunch" in said:
@@ -1668,10 +1709,21 @@ def serve() -> int:
         """While a fleet page is open: a pass without the model (no tokens: status, context, screens, the
         task log) every 10 seconds ("minute" mode, the default), or every 5 / 15 / 60 minutes as the ⏱
         setting says. The model only runs when the page is opened or reloaded and on ⟳."""
+        last_stale_check = 0.0
         while True:
             time.sleep(2)
             every = fleet_every()
-            if every == "reload" or time.time() - Handler.fleet_polled > FLEET_WATCHED:
+            if time.time() - Handler.fleet_polled > FLEET_WATCHED:
+                continue
+            # hivey: slower modes still fix a card shown as stopped whose agent runs (checked every 10 s)
+            if every != "minute" and time.time() - last_stale_check >= FLEET_LIVE:
+                last_stale_check = time.time()
+                exe = hivey_bin()
+                if exe and stale_stopped(exe):
+                    start_fleet_refresh(llm=False, quick=True)
+                    time.sleep(3)
+                    continue
+            if every == "reload":
                 continue
             try:
                 age = time.time() - FLEET_JSON.stat().st_mtime
