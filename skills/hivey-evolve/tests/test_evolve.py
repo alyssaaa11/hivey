@@ -32,6 +32,8 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.ev = load(self.tmp.name)
+        self.real_engineer_registered = self.ev.engineer_registered
+        self.ev.engineer_registered = lambda: False  # tests never ask this Mac's hivey who is registered
         self.ev.REVIEWS.mkdir(parents=True, exist_ok=True)
         self.ev.FACTS.mkdir(parents=True, exist_ok=True)
 
@@ -1211,6 +1213,65 @@ class AddItButtonTests(Base):
         finally:
             srv.shutdown()
             srv.server_close()
+
+
+class BuilderRoutingTests(Base):
+    """Self-improve work goes to an agent named engineer when one is registered, else to the main hivey agent."""
+    def setUp(self):
+        super().setUp()
+        self.ev.engineer_registered = self.real_engineer_registered  # these tests fake `hivey swarm list` instead
+
+    def run_with(self, swarms):
+        import subprocess as sp
+        calls = []
+        def fake_run(cmd, **kw):
+            calls.append(cmd)
+            if cmd[1:3] == ["swarm", "list"]:
+                return sp.CompletedProcess(cmd, 0, json.dumps(swarms), "")
+            return sp.CompletedProcess(cmd, 0, f"\u2192 {cmd[3].split('/')[0]}/x [m1]", "")
+        old = self.ev.subprocess.run
+        self.ev.subprocess.run = fake_run
+        try:
+            return self.ev.builder_name(), self.ev.send_main("review ready"), self.ev.send_agent("someone/else", "hi"), calls
+        finally:
+            self.ev.subprocess.run = old
+
+    def test_engineer_registered_gets_builds_and_reviews(self):
+        b, main_ok, other_ok, calls = self.run_with([{"slug": "engineer"}, {"slug": "ceo"}])
+        self.assertEqual(b, "engineer/master")
+        sent = [c[3] for c in calls if c[1:3] == ["msg", "send"]]
+        self.assertEqual(sent, ["engineer/master", "engineer/master"])
+        self.assertTrue(main_ok[0] and other_ok[0])
+
+    def test_no_engineer_keeps_main_agent(self):
+        b, _, _, calls = self.run_with([{"slug": "ceo"}])
+        self.assertEqual(b, "hivey/master")
+        self.assertEqual([c[3] for c in calls if c[1:3] == ["msg", "send"]], ["hivey/master", "hivey/master"])
+
+    def test_swarm_list_failure_falls_back_to_main_agent(self):
+        import subprocess as sp
+        old = self.ev.subprocess.run
+        self.ev.subprocess.run = lambda cmd, **kw: (_ for _ in ()).throw(sp.TimeoutExpired(cmd, 30))
+        try:
+            self.assertEqual(self.ev.builder_name(), "hivey/master")
+        finally:
+            self.ev.subprocess.run = old
+
+    def test_explicit_main_agent_message_is_not_rerouted(self):
+        import subprocess as sp
+        calls = []
+        def fake_run(cmd, **kw):
+            calls.append(cmd)
+            if cmd[1:3] == ["swarm", "list"]:
+                return sp.CompletedProcess(cmd, 0, json.dumps([{"slug": "engineer"}]), "")
+            return sp.CompletedProcess(cmd, 0, f"\u2192 {cmd[3].split('/')[0]}/x", "")
+        old = self.ev.subprocess.run
+        self.ev.subprocess.run = fake_run
+        try:
+            self.ev.send_agent("hivey/master", "user-facing note")
+        finally:
+            self.ev.subprocess.run = old
+        self.assertEqual([c[3] for c in calls if c[1:3] == ["msg", "send"]], ["hivey/master"])
 
 
 if __name__ == "__main__":

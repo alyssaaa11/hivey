@@ -161,22 +161,41 @@ MAIN_AGENT = "hivey/master"  # the main hivey agent gets reviews and passes them
 
 
 def send_main(text: str) -> tuple[bool, str]:
-    """Message the main hivey agent; ok only when hivey confirms delivery into its mailbox."""
-    return send_agent(MAIN_AGENT, text)
+    """Message whoever runs self-improve on this Mac: the engineer when one is registered (user, 2026-12-04: reviews
+    go through the engineer too), else the main hivey agent; ok only when hivey confirms delivery into its mailbox."""
+    return send_agent(builder_name(), text)
 
 
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
+ENGINEER_AGENT = "engineer/master"  # a solo agent named engineer, when one exists, builds instead of the main agent
+
+
+def engineer_registered() -> bool:
+    """True when hivey has a swarm or agent registered as `engineer` (read from `hivey swarm list --json`)."""
+    try:
+        r = subprocess.run([hivey_bin(), "swarm", "list", "--json"], capture_output=True, text=True, timeout=30)
+        data = json.loads(r.stdout or "[]")
+    except Exception:
+        return False
+    rows = data if isinstance(data, list) else data.get("swarms", []) if isinstance(data, dict) else []
+    return any(isinstance(x, dict) and x.get("slug") == "engineer" for x in rows)
+
+
 def builder_name(value=None) -> str:
-    """Builds always go to the main hivey agent (user, 2026-12-03: "u start building the improvements"). A stored or
-    configured name is never used, so only this one fixed, registered name reaches messages, logs and Claude."""
-    return MAIN_AGENT
+    """Builds go to the agent named engineer when one is registered (user, 2026-12-04: "the yes votes go to the
+    engineer", so the main agent stays light), else to the main hivey agent (user, 2026-12-03: "u start building the
+    improvements"). A stored or configured name is never used, so only these two fixed names reach messages, logs and
+    Claude."""
+    return ENGINEER_AGENT if engineer_registered() else MAIN_AGENT
 
 
 def send_agent(target: str, text: str) -> tuple[bool, str]:
-    """Message an agent (`<swarm>/<agent>`); ok only when hivey confirms delivery into its mailbox."""
-    target = builder_name(target)
+    """Message an agent (`<swarm>/<agent>`); ok only when hivey confirms delivery into its mailbox. Only the main agent
+    and the current builder can be reached: any other name goes to the builder."""
+    if target != MAIN_AGENT:
+        target = builder_name(target)
     r = subprocess.run([hivey_bin(), "msg", "send", target, text], capture_output=True, text=True, timeout=60)
     out = (r.stdout + r.stderr).strip()
     return r.returncode == 0 and f"\u2192 {target.split('/')[0]}/" in r.stdout, out
