@@ -395,9 +395,12 @@ const TASK_TABS = [
   ['scheduled', '⏰ Scheduled', 'Runs on a schedule (hivey swarm schedule): between runs it waits, or hibernates, until hivey wakes it. Hover ⏰ for its schedules.'],
   ['off', '💤 Off', 'No process: hibernated after sitting idle, or its hivey session is stopped. Opening it wakes it with the same conversation.'],
 ];
+// you asked it something since its last scheduled run (within a day): that task is yours, so it stays Active
+const askedSinceRun = a => { const y = Date.parse(a.you_at || ''), run = Math.max(0, ...(a.schedules || []).map(s => (s.last_run || 0) * 1000));
+  return y > run && Date.now() - y < 86400e3; };
 function taskGroup(a) {
   if (a.asleep) return 'off';
-  if (a.schedules?.length && (a.hibernated || tone(a) === 'idle')) return 'scheduled';
+  if (a.schedules?.length && !askedSinceRun(a) && (a.hibernated || tone(a) === 'idle')) return 'scheduled';
   return a.hibernated ? 'off' : 'active';
 }
 function myTasks() {
@@ -412,7 +415,8 @@ const saidText = t => { const x = String(t || '').replace(/\[Image #\d+\]\s*/g, 
 // the task in a few words: the title the agent wrote in the task log (`hivey task start`), else the one the model
 // wrote from your requests, else its current job (never your raw words)
 // a finish older than your latest request belongs to the task before it: the new one is still open
-const doneAt = t => { const fin = t?.a?.task_log?.done_at; return fin && !(t.mine && Date.parse(fin) < Date.parse(t.a.you_at || '')) ? fin : null; };
+// (5 s slack: the hook logs the finish in whole seconds, around the same moment as your last entry)
+const doneAt = t => { const fin = t?.a?.task_log?.done_at; return fin && !(t.mine && Date.parse(fin) < Date.parse(t.a.you_at || '') - 5e3) ? fin : null; };
 const taskTitle = t => (doneAt(t) || !t.a.task_log?.done_at ? t.a.task_log?.title : null) || (t.mine && t.a.summary?.task) || t.a.summary?.job || t.a.name;
 const taskDone = t => doneAt(t) ? `<div class="asked"><b>✅ Finished · ${esc(taskWhen(t.a.task_log.done_at))}</b>${esc(t.a.task_log.done || '')}</div>` : '';
 // a task the agent finished (its `hivey task done`, or the DONE: words the hook logged) says so while

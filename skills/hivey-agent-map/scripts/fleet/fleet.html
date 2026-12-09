@@ -378,12 +378,13 @@ td.j{max-width:420px}
   transform:translateY(var(--ty,0px)) scale(var(--sc,1)) translateZ(var(--rz)) rotateX(var(--rx)) rotateY(var(--ry));transition:transform .25s ease-out;--c:56 189 248}
 /* the walls lean back behind the rig's flat box: let clicks through it to the cards (＋ on the far cards) */
 .rig{pointer-events:none}.rig>*{pointer-events:auto}
-.wall{position:relative;display:grid;grid-template-columns:repeat(auto-fill,var(--tile));grid-auto-rows:calc((var(--tile) - 12px) / 2);grid-auto-flow:row dense;gap:12px;align-content:center;
+.wall{position:relative;display:grid;grid-template-columns:repeat(auto-fill,var(--tile));grid-auto-rows:calc((var(--tile) - 12px) / 2);grid-auto-flow:row dense;gap:12px;align-content:start;
   max-height:calc(100vh - 300px);overflow:auto;padding:18px;border-radius:26px;scrollbar-width:thin;
   background:linear-gradient(180deg,rgba(56,189,248,.07),rgba(10,14,26,.5));border:1px solid rgba(56,189,248,.28);border-top:3px solid rgba(56,189,248,.75);
   box-shadow:inset 0 0 40px rgba(56,189,248,.08),0 0 30px rgba(56,189,248,.12);
   -webkit-box-reflect:below 10px linear-gradient(transparent 78%,rgba(255,255,255,.12))}
-/* each wall's title strip (💻 Coding, 🔬 Research & other), inside its glass at the top */
+/* each wall's title strip (💻 Coding, 🔬 Research & other), inside its glass at the top. The cards start under it
+   (align-content:start): centered, a wall taller than its glass pushed its first cards up under the title */
 .wall{padding-top:62px}
 .wall .cells{top:62px!important}
 .whead{position:absolute;top:12px;left:16px;right:16px;height:38px;direction:ltr;display:flex;align-items:center;gap:10px;padding:0 12px 0 6px;
