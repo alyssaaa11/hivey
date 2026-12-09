@@ -18,6 +18,14 @@ const RULES: &[(&str, &str)] = &[
         "hivey-communication.md",
         include_str!("rules/hivey-communication.md"),
     ),
+    (
+        "hivey-batch-try-three.md",
+        include_str!("rules/hivey-batch-try-three.md"),
+    ),
+    (
+        "hivey-show-where-result-is.md",
+        include_str!("rules/hivey-show-where-result-is.md"),
+    ),
 ];
 
 const MARKER: &str = "<!-- hivey rule:";
