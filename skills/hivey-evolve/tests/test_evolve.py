@@ -1274,5 +1274,67 @@ class BuilderRoutingTests(Base):
         self.assertEqual([c[3] for c in calls if c[1:3] == ["msg", "send"]], ["hivey/master"])
 
 
+class ReviewVerdictNoiseTests(Base):
+    """A reviewer saying 'block' or 'needs changes' is counted on its own line, not as a broken tool (2026-12-09 #2)."""
+    def fact(self, command, error):
+        return {"event": "PostToolUseFailure", "tool": "Bash", "exit_code": 1, "command": command, "error": error}
+
+    def test_critic_block_verdict_is_set_aside(self):
+        f = self.fact("python3 ~/.claude/skills/hivey-evolve/scripts/evolve.py critic review --item 2026-12-02#5 --proposal p",
+                      'Exit code 1\n{\n "verdict": "block",\n "answers": [{"n": 1, "answer": "no"}],\n "summary": "x"\n}')
+        self.assertEqual(self.ev.noise_reason(f), "review verdict")
+
+    def test_fresh_review_changes_is_set_aside(self):
+        f = self.fact("sed -i '' 's/a/b/' x.md && python3 ~/.claude/skills/hivey/scripts/fresh_review.py run --folder .", "Exit code 1\nCHANGES: early-growing r2, 11 defect(s) from 2 fresh critic(s), "
+                      "check exit 0 \u2192 /Users/x/.swarm/reviews/r2.md")
+        self.assertEqual(self.ev.noise_reason(f), "review verdict")
+
+    def test_critic_crash_still_counts(self):
+        f = self.fact("python3 evolve.py critic review --item 2026-12-02#2", "Exit code 1\nTraceback (most recent call last):\n  File x")
+        self.assertIsNone(self.ev.noise_reason(f))
+
+    def test_check_ok_with_shell_error_still_counts(self):
+        f = self.fact("bash scripts/check.sh; echo =====", "Exit code 1\nCHECK OK: 3 report(s) for 2026-12-02, wiki log updated\nexit 0")
+        self.assertIsNone(self.ev.noise_reason(f))
+
+    def test_verdict_word_elsewhere_still_counts(self):
+        f = self.fact("python3 app.py", 'Exit code 1\n{"verdict": "block"} KeyError: x')
+        self.assertIsNone(self.ev.noise_reason(f))
+
+    def test_verdict_then_traceback_still_counts(self):
+        f = self.fact("python3 evolve.py critic review --item 2026-12-02#5",
+                      'Exit code 1\n{"verdict": "block", "answers": []}\nTraceback (most recent call last):\n  File x')
+        self.assertIsNone(self.ev.noise_reason(f))
+
+    def test_changes_line_with_more_output_still_counts(self):
+        f = self.fact("python3 fresh_review.py run", "Exit code 1\nCHANGES: x r1, 2 defect(s) from 1 fresh critic(s), check exit 0 \u2192 /a/r.md\n"
+                      "ValueError: bad input")
+        self.assertIsNone(self.ev.noise_reason(f))
+
+    def test_cut_verdict_is_set_aside(self):
+        body = '{\n "verdict": "block",\n "answers": [\n  {\n   "n": 1,\n   "answer": "no",\n   "evidence": "The diff loos\u2026'
+        f = self.fact("python3 evolve.py critic review --item 2026-12-09#2", "Exit code 1\n" + body)
+        self.assertEqual(self.ev.noise_reason(f), "review verdict")
+
+    def test_cut_output_with_other_lines_still_counts(self):
+        body = '{\n "verdict": "block",\n "answers": [\nTraceback (most recent call last):\n  File "x", line 1\u2026'
+        f = self.fact("python3 evolve.py critic review --item 2026-12-09#2", "Exit code 1\n" + body)
+        self.assertIsNone(self.ev.noise_reason(f))
+
+    def test_changes_line_with_failed_check_still_counts(self):
+        f = self.fact("python3 fresh_review.py run --folder .", "Exit code 1\nCHANGES: x r1, 2 defect(s) from 1 fresh critic(s), "
+                      "check exit 1 \u2192 /a/r.md")
+        self.assertIsNone(self.ev.noise_reason(f))
+
+    def test_changes_line_from_other_program_still_counts(self):
+        f = self.fact("python3 build.py --note fresh_review", "Exit code 1\nCHANGES: x r1, 2 defect(s) from 1 fresh critic(s), check exit 0 \u2192 /a/r.md")
+        self.assertIsNone(self.ev.noise_reason(f))
+
+    def test_cut_verdict_with_odd_last_line_still_counts(self):
+        body = '{\n "verdict": "block",\n "answers": [\n  {\nTraceback (most rec\u2026'
+        f = self.fact("python3 evolve.py critic review --item 2026-12-09#2", "Exit code 1\n" + body)
+        self.assertIsNone(self.ev.noise_reason(f))
+
+
 if __name__ == "__main__":
     unittest.main()

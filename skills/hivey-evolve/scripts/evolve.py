@@ -298,7 +298,26 @@ NOISE_RULES = [
         and re.search(r"not found|did not match|has not been read|modified since", f.get("error", ""), re.I)),
     ("file not read first", lambda f: re.search(r"has not been read yet|read it first", f.get("error", ""), re.I)),
     ("user said no", lambda f: re.search(r"user (doesn't|does not) want|rejected by (the )?user|user denied", f.get("error", ""), re.I)),
+    # a reviewer's "block" or "needs changes" is the check working, not a broken tool; anything else in the output counts
+    ("review verdict", lambda f: is_review_verdict(f)),
 ]
+
+
+def is_review_verdict(f: dict) -> bool:
+    """True only when the whole output is a reviewer's answer: a `critic review` command printing just its JSON verdict,
+    or the single line fresh_review.py prints, 'CHANGES: <label> rN, N defect(s) from N fresh critic(s), check exit 0 → <file>.md'."""
+    out = re.sub(r"^Exit code \d+\s*", "", f.get("error", "")).strip()
+    if re.search(r"\bcritic review\b", f.get("command", "")) and out.startswith("{"):
+        try:
+            v = json.loads(out)
+        except ValueError:  # facts keep 900 characters, so a long verdict arrives cut: every visible line must be its JSON
+            lines = out.rstrip("…").splitlines()
+            return (out.endswith("…") and len(lines) > 2 and re.fullmatch(r'\s*"verdict": "(block|pass)",', lines[1]) is not None
+                    and all(re.fullmatch(r'\s*([\[\]{},]+|"(verdict|answers|n|answer|evidence|summary)": .*)', ln) for ln in lines[:-1])
+                    and re.fullmatch(r'\s*([\[\]{},]*|"(verdict|answers|n|answer|evidence|summary)?"?(: .*)?|"[a-z]*)', lines[-1]) is not None)
+        return isinstance(v, dict) and v.get("verdict") in ("block", "pass") and isinstance(v.get("answers"), list)
+    return (re.search(r"(^|[\s/;&|])(python3?\s+)?\S*fresh_review\.py['\"]?\s+run\b", f.get("command", "")) is not None  # printed by hivey's fresh_review.py; a failed check (exit not 0) still counts
+            and re.fullmatch(r"CHANGES: [^\n]*\d+ defect\(s\) from \d+ fresh critic\(s\), check exit 0 → \S+\.md", out) is not None)
 
 
 def noise_reason(fact: dict) -> str | None:
