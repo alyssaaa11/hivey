@@ -19,6 +19,13 @@
 //!   the safety switch is on) and take a short per-page lease, so two agents can't overwrite
 //!   each other's edits. Always registered; it does nothing outside a vault.
 //!
+//! - `hivey-missing-file.py` (PostToolUseFailure on Read and Bash): when a file isn't there, tells
+//!   the agent the real names in that folder (names only, key folders never listed), so it doesn't
+//!   guess a second path. Always registered; it never blocks.
+//! - Codex: when `~/.codex/hooks.json` exists, `hivey-safety.py` is also added there before shell
+//!   commands (at the end, since Codex trusts hooks by position; the user approves it once in Codex)
+//!   and removed again by `hivey safety off`.
+//!
 //! The hooks go to `~/.claude/hooks/hivey-*` and are registered in `~/.claude/settings.json`,
 //! edited in place (the user's other settings, order and formatting are kept). The hooks they
 //! replace (an older damage-control, `secret_scan.py`, `agents_stop.py`) are unregistered and
@@ -68,6 +75,10 @@ const HOOKS: &[(&str, &str)] = &[
         "hivey-ask-mirror.py",
         include_str!("../../../hooks/hivey-ask-mirror.py"),
     ),
+    (
+        "hivey-missing-file.py",
+        include_str!("../../../hooks/hivey-missing-file.py"),
+    ),
 ];
 
 /// The tool whose questions the ask mirror shows in the hivey app.
@@ -78,6 +89,9 @@ const FILE_TOOLS: &str = "Edit|MultiEdit|Write|NotebookEdit|Read";
 
 /// Tools the swarm guard checks: everything that can open or search a path.
 const GUARD_TOOLS: &str = "Bash|Read|Edit|MultiEdit|Write|NotebookEdit|Grep|Glob";
+
+/// Tools whose "file not found" failures the missing-file hook answers with the folder's real names.
+const MISSING_FILE_TOOLS: &str = "Read|Bash";
 
 /// Tools the wiki guard checks: everything that can write a file.
 const WIKI_TOOLS: &str = "Bash|Edit|MultiEdit|Write|NotebookEdit";
@@ -180,6 +194,22 @@ pub(super) fn apply(home: &Path, dry: bool) -> io::Result<Vec<String>> {
         ));
         if !dry {
             std::fs::write(&settings, &updated)?;
+        }
+    }
+
+    // Codex: the same safety hook before its shell commands, when Codex is set up here.
+    let codex_hooks = home.join(".codex/hooks.json");
+    if let Ok(original) = std::fs::read_to_string(&codex_hooks) {
+        let updated = codex_register(&original, &hooks_dir, enabled(home))?;
+        if updated != original {
+            report.push(format!(
+                "    updated  {} (Codex: safety {}; approve the new hook once in Codex's hooks screen)",
+                super::skill::show(&codex_hooks),
+                if enabled(home) { "on" } else { "off" }
+            ));
+            if !dry {
+                std::fs::write(&codex_hooks, &updated)?;
+            }
         }
     }
 
@@ -304,6 +334,11 @@ fn register(content: &str, hooks_dir: &Path, safety_on: bool) -> io::Result<Stri
         &["hivey-ask-mirror.py"],
     );
     add(
+        "PostToolUseFailure",
+        Some(MISSING_FILE_TOOLS),
+        &["hivey-missing-file.py"],
+    );
+    add(
         "UserPromptSubmit",
         None,
         &["hivey-task-log.py", "hivey-ask-mirror.py"],
@@ -325,6 +360,66 @@ fn register(content: &str, hooks_dir: &Path, safety_on: bool) -> io::Result<Stri
     if !text.ends_with('\n') {
         text.push('\n');
     }
+    Ok(text)
+}
+
+/// Codex's `hooks.json` with hivey's safety hook as wanted. On: a `Bash` PreToolUse group running
+/// it is appended at the END when no command runs it yet, because Codex trusts each hook by its
+/// position and a new hook in front would make it skip the hooks the user already trusted. Off:
+/// every command that runs it is removed. Unchanged content is returned as it was.
+fn codex_register(content: &str, hooks_dir: &Path, safety_on: bool) -> io::Result<String> {
+    let mut file: serde_json::Value = serde_json::from_str(content)
+        .map_err(|err| io::Error::other(format!("cannot read ~/.codex/hooks.json: {err}")))?;
+    let ours = |command: &serde_json::Value| {
+        command["command"]
+            .as_str()
+            .is_some_and(|text| text.contains("/hivey-safety.py"))
+    };
+    let present = file["hooks"]["PreToolUse"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|group| group["hooks"].as_array().cloned().unwrap_or_default())
+        .any(|command| ours(&command));
+    if safety_on == present {
+        return Ok(content.to_string());
+    }
+    let Some(hooks) = file
+        .as_object_mut()
+        .map(|root| root.entry("hooks").or_insert_with(|| serde_json::json!({})))
+        .and_then(|hooks| hooks.as_object_mut())
+    else {
+        return Err(io::Error::other(
+            "~/.codex/hooks.json: \"hooks\" is not an object",
+        ));
+    };
+    let pre = hooks
+        .entry("PreToolUse")
+        .or_insert_with(|| serde_json::json!([]));
+    let Some(groups) = pre.as_array_mut() else {
+        return Err(io::Error::other(
+            "~/.codex/hooks.json: PreToolUse is not a list",
+        ));
+    };
+    if safety_on {
+        groups.push(serde_json::json!({
+            "matcher": "Bash",
+            "hooks": [{ "type": "command", "command": hook_command(hooks_dir, "hivey-safety.py"), "timeout": 10 }]
+        }));
+    } else {
+        for group in groups.iter_mut() {
+            if let Some(list) = group["hooks"].as_array_mut() {
+                list.retain(|command| !ours(command));
+            }
+        }
+        groups.retain(|group| {
+            group["hooks"]
+                .as_array()
+                .is_none_or(|list| !list.is_empty())
+        });
+    }
+    let mut text = serde_json::to_string_pretty(&file).map_err(io::Error::other)?;
+    text.push('\n');
     Ok(text)
 }
 
@@ -416,12 +511,22 @@ mod tests {
                 .count(),
             1
         );
-        for event in ["PostToolUse", "PostToolUseFailure"] {
-            assert_eq!(
-                commands(&settings, event),
-                vec![r#"python3 "/h/.claude/hooks/hivey-ask-mirror.py""#.to_string()]
-            );
-        }
+        assert_eq!(
+            commands(&settings, "PostToolUse"),
+            vec![r#"python3 "/h/.claude/hooks/hivey-ask-mirror.py""#.to_string()]
+        );
+        assert_eq!(
+            commands(&settings, "PostToolUseFailure"),
+            vec![
+                r#"python3 "/h/.claude/hooks/hivey-ask-mirror.py""#.to_string(),
+                r#"python3 "/h/.claude/hooks/hivey-missing-file.py""#.to_string()
+            ]
+        );
+        assert!(settings["hooks"]["PostToolUseFailure"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|entry| entry["matcher"] == MISSING_FILE_TOOLS));
         assert_eq!(settings["model"], "sonnet");
         assert!(commands(&settings, "SessionStart")[0].contains("herdr-agent-state.sh"));
         // The user's key order stays.
@@ -487,6 +592,52 @@ mod tests {
             "files stay when off"
         );
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    const CODEX: &str = r#"{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "'/h/.codex/hooks/secret_scan.py'" }] }
+    ],
+    "Stop": [ { "hooks": [{ "type": "command", "command": "my-stop" }] } ]
+  }
+}
+"#;
+
+    #[test]
+    fn codex_gets_the_safety_hook_at_the_end_and_keeps_its_own() {
+        let dir = Path::new("/h/.claude/hooks");
+        let out = codex_register(CODEX, dir, true).expect("codex on");
+        let hooks = value(&out);
+        let pre = commands(&hooks, "PreToolUse");
+        // Codex trusts each hook by its position: the user's own stay first, unchanged.
+        assert_eq!(
+            pre,
+            vec![
+                "'/h/.codex/hooks/secret_scan.py'".to_string(),
+                r#"python3 "/h/.claude/hooks/hivey-safety.py""#.to_string()
+            ]
+        );
+        assert_eq!(hooks["hooks"]["PreToolUse"][1]["matcher"], "Bash");
+        assert_eq!(commands(&hooks, "Stop"), vec!["my-stop".to_string()]);
+        // Running again changes nothing, so a hook the user already trusted stays trusted.
+        assert_eq!(codex_register(&out, dir, true).expect("again"), out);
+        let off = value(&codex_register(&out, dir, false).expect("off"));
+        assert_eq!(
+            commands(&off, "PreToolUse"),
+            vec!["'/h/.codex/hooks/secret_scan.py'".to_string()]
+        );
+    }
+
+    #[test]
+    fn codex_keeps_a_safety_entry_added_by_hand() {
+        let dir = Path::new("/h/.claude/hooks");
+        let first = codex_register(CODEX, dir, true).expect("on");
+        let hand = first.replace(
+            r#"python3 \"/h/.claude/hooks/hivey-safety.py\""#,
+            "python3 '/h/.claude/hooks/hivey-safety.py'",
+        );
+        assert_eq!(codex_register(&hand, dir, true).expect("kept"), hand);
     }
 
     #[test]
