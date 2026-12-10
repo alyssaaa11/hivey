@@ -1679,6 +1679,11 @@ export default function App() {
     // hivey: one handler for the fleet page's asks and the ⭐ Favorites bar's (fleetAskRef)
     const handle = (d: any) => {  // eslint-disable-line @typescript-eslint/no-explicit-any
       if (d && typeof d.hivey === "string" && d.hivey.startsWith("open-")) api.uiLog(`fleet asks: ${d.hivey} ${d.pane ?? d.id ?? d.chat ?? ""}`);
+      // hivey: ⧉ Pop out on the fleet's Favorites row: the ⭐ Favorites bar in its own window
+      if (d && d.hivey === "favs-out") {
+        setFavsOut(true);
+        return;
+      }
       // A link or dashboard the page wants in a new tab: your default browser (http/https only)
       if (d && d.hivey === "open-url" && typeof d.url === "string" && /^https?:\/\//.test(d.url)) {
         api.openExternal(d.url).catch((err) => api.uiLog(`open url: ${err}`));

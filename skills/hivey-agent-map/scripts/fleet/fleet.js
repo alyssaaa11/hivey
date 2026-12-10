@@ -847,7 +847,7 @@ function renderRoom() {
   const pick = here.find(a => a.id === roomPick);
   // ⭐ Favorites: a copy of each starred agent's card (its top session) in a row above the walls
   const favs = groups.filter(g => isFav(g[0]));
-  const favRow = favs.length ? `<div class="favs"><div class="fhead"><span class="wico">⭐</span><span class="wname">Favorites</span><span class="wcnt">${favs.length}</span></div>
+  const favRow = favs.length ? `<div class="favs"><div class="fhead"><span class="wico">⭐</span><span class="wname">Favorites</span><span class="wcnt">${favs.length}</span>${EMBED ? '<button class="favout" data-favout title="Move Favorites into a bar of its own, above every window">⧉ Pop out</button>' : ''}</div>
       <div class="frow">${favs.map(g => tasksMode ? taskTile(taskOf.get(g[0].id)) : roomTile(g[0])).join('')}</div></div>` : '';
   const room = $('#room');
   room.innerHTML = `<div class="rtabs">${sessPicker()}${tasksMode ? taskTabs(allTasks) : ROOM_TABS.map(([k, label, tip]) =>
@@ -955,6 +955,8 @@ function renderRoom() {
     b.addEventListener('dblclick', e => e.stopPropagation());
     b.addEventListener('click', e => { e.stopPropagation(); const a = agents.find(x => x.id === b.dataset.new); if (a) newSession(a, b); });
   });
+  // ⧉ Pop out on the Favorites row: the hivey app opens its ⭐ Favorites bar window
+  room.querySelector('[data-favout]')?.addEventListener('click', e => { e.stopPropagation(); window.parent.postMessage({ hivey: 'favs-out' }, '*'); });
   room.querySelectorAll('[data-fav]').forEach(b => {
     b.addEventListener('pointerdown', e => e.stopPropagation());  // not a card drag
     b.addEventListener('dblclick', e => e.stopPropagation());
