@@ -1462,11 +1462,12 @@ export type MenuAction =
 
 function MenuBody({ data, act }: { data: MenuData; act: (a: MenuAction) => void }) {
   const [choosing, setChoosing] = useState(false); // the "new chat" picker: Claude Code or ChatGPT
+  const anyChat = data.claude.length + data.cg.length > 0;  // no open chat: no "Chats" title or hint, only the buttons
   return (
     <>
       <UsageBar />
       <div className="section">
-        <div className="section-head">Chats
+        <div className="section-head">{anyChat ? "Chats" : <span />}
           <span className="head-pills">
             <button className="new-pill" onClick={() => { setChoosing(false); act({ type: "new-agent" }); }} title="Create a hivey agent: a chat asks what it is for, then builds and launches it">＋ New agent</button>
             <button className="new-pill" onClick={() => setChoosing((x) => !x)}>{choosing ? "cancel" : "＋ New chat"}</button>
@@ -1479,7 +1480,7 @@ function MenuBody({ data, act }: { data: MenuData; act: (a: MenuAction) => void 
           </div>
         )}
         {/* Every chat is on the hivey Agents and Tasks walls; here only the open or working ones. */}
-        <div className="muted small menu-hint">All chats are in hivey Agents and Tasks</div>
+        {anyChat && <div className="muted small menu-hint">All chats are in hivey Agents and Tasks</div>}
         {data.claude.map((c) => (
           <div key={c.id} className={`item ${c.active ? "active" : ""}`} onClick={() => act({ type: "claude", id: c.id })}>
             <span className={`dot ${c.busy ? "working" : ""}`} />
