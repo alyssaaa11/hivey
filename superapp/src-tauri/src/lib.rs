@@ -981,6 +981,85 @@ fn menu_window(app: AppHandle, open: bool) -> Result<(), String> {
     Ok(())
 }
 
+// hivey: ---------- the ⭐ Favorites bar in its own window ----------
+
+/// Where the Favorites bar window was last (physical pixels), so it opens there again.
+fn favs_pos_file() -> PathBuf {
+    home_dir().join(".hivey/superapp/favorites-window.json")
+}
+
+/// Opens the ⭐ Favorites bar (the agents you starred on the fleet page) in its own thin window, above
+/// other windows and movable anywhere, or closes it.
+#[tauri::command]
+fn favorites_window(app: AppHandle, open: bool) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("favs") {
+        if !open {
+            w.close().map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    }
+    if !open {
+        return Ok(());
+    }
+    let w = tauri::WebviewWindowBuilder::new(&app, "favs", tauri::WebviewUrl::App("index.html?favs=1".into()))
+        .title("hivey · favorites")
+        .inner_size(560.0, 104.0)
+        .min_inner_size(170.0, 80.0)
+        .always_on_top(true)
+        // as the popped-out menu: a real transparent title bar to move it by, and the first click acts
+        .title_bar_style(tauri::TitleBarStyle::Transparent)
+        .background_color(tauri::window::Color(17, 20, 29, 255))
+        .hidden_title(true)
+        .accept_first_mouse(true)
+        .build()
+        .map_err(|e| format!("could not open the favorites bar: {e}"))?;
+    restore_window(&w, &favs_pos_file());
+    Ok(())
+}
+
+/// What the Favorites bar shows: the starred agent names (fleet settings) and the fleet's agents, slimmed
+/// to what a card needs (no screen text). Read through curl: the app's pages may not fetch 127.0.0.1.
+#[tauri::command]
+async fn fleet_favorites() -> Result<Value, String> {
+    let base = fleet_url().await?;
+    let mut c = cmd("curl");
+    c.args(["-s", "-m", "10"]).arg(format!("{base}fleet.json"));
+    let o = run_cmd(c, Duration::from_secs(15)).await?;
+    let data: Value = serde_json::from_str(&o.stdout).map_err(|_| "the fleet server did not answer with its agents".to_string())?;
+    // the starred names, from the same server (its URL resolved once: the bar asks every 5 s)
+    let origin = base.trim_end_matches("/fleet/").to_string();
+    let mut c = cmd("curl");
+    c.args(["-s", "-m", "10", "-X", "POST", "-H", "Content-Type: application/json", "-H"])
+        .arg(format!("Origin: {origin}"))
+        .args(["--data", "{}"])
+        .arg(format!("{origin}/hv-fleet-settings"));
+    let o = run_cmd(c, Duration::from_secs(15)).await?;
+    let settings: Value = serde_json::from_str(&o.stdout).map_err(|_| "the fleet server did not answer with its settings".to_string())?;
+    const KEEP: [&str; 18] = [
+        "id", "pane", "hv_session", "name", "emoji", "status", "hibernated", "asleep", "stopped", "outside", "superapp",
+        "session", "cwd", "cli_id", "role", "swarm", "schedules", "last_activity",
+    ];
+    let agents: Vec<Value> = data["agents"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .map(|a| {
+                    let mut m = serde_json::Map::new();
+                    for k in KEEP {
+                        if let Some(v) = a.get(k) {
+                            m.insert(k.to_string(), v.clone());
+                        }
+                    }
+                    m.insert("needs_you".into(), a["summary"]["needs_you"].clone());
+                    m.insert("bubble".into(), a["summary"]["bubble"].clone());
+                    Value::Object(m)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(serde_json::json!({ "favorites": settings["favorites"], "agents": agents }))
+}
+
 /// Brings the app's main window forward after a click in the popped-out menu. With Stage Manager on, the
 /// main window can sit in another stage, and focusing it does not move it into the menu's: hiding and
 /// showing the app first puts both windows in one stage.
@@ -1122,7 +1201,11 @@ fn restore_window(w: &tauri::WebviewWindow, file: &std::path::Path) {
 }
 
 fn save_menu_window(w: &tauri::Window) {
-    let file = if w.label() == "details" { details_pos_file() } else { menu_pos_file() };
+    let file = match w.label() {
+        "details" => details_pos_file(),
+        "favs" => favs_pos_file(),
+        _ => menu_pos_file(),
+    };
     save_window(w, &file);
 }
 
@@ -1140,7 +1223,11 @@ pub fn run() {
     let result = tauri::Builder::default()
         .manage(Running::default())
         .on_window_event(|w, ev| match (w.label(), ev) {
-            ("menu" | "details", tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) => save_menu_window(w),
+            ("menu" | "details" | "favs", tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) => save_menu_window(w),
+            // hivey: closing the Favorites bar window turns it off in Settings too
+            ("favs", tauri::WindowEvent::Destroyed) => {
+                let _ = w.app_handle().emit_to("main", "favs-closed", ());
+            }
             // Closing the menu window puts the menu back in the app.
             ("menu", tauri::WindowEvent::Destroyed) => {
                 let _ = w.app_handle().emit_to("main", "menu-closed", ());
@@ -1177,6 +1264,8 @@ pub fn run() {
             menu_window,
             raise_main,
             details_window,
+            favorites_window,
+            fleet_favorites,
             fleet_settings,
             agent_terminal,
             adopt_outside,

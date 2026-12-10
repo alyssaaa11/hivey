@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App, { MenuWindowApp } from "./App";
+import { FavBarApp } from "./FavBar";
 import "./styles.css";
 import { api } from "./lib/api";
 
@@ -17,4 +18,6 @@ document.addEventListener("securitypolicyviolation", (e) => {
 const root = document.getElementById("root");
 // index.html?menu=1 is the menu popped out into its own window.
 const menuWindow = new URLSearchParams(location.search).get("menu") === "1";
-if (root) createRoot(root).render(<StrictMode>{menuWindow ? <MenuWindowApp /> : <App />}</StrictMode>);
+// hivey: index.html?favs=1 is the ⭐ Favorites bar in its own window.
+const favsWindow = new URLSearchParams(location.search).get("favs") === "1";
+if (root) createRoot(root).render(<StrictMode>{favsWindow ? <FavBarApp /> : menuWindow ? <MenuWindowApp /> : <App />}</StrictMode>);

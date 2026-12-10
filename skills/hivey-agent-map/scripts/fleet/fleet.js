@@ -43,8 +43,11 @@ let detailsMode = 'overlay';
 if (EMBED) document.documentElement.classList.add('embed');
 // ?view=board (any tab) from the hivey app menu; only view leaves the address (embed=1 stays, so a reload after a page
 // update or ⌘R keeps the hivey app's look without this page's own header)
-{ const q = new URLSearchParams(location.search), v = q.get('view'); if (VIEWS.includes(v)) ui.view = v;
-  if (v) { q.delete('view'); history.replaceState(null, '', location.pathname + (q.size ? '?' + q : '')); } }
+// ?pick=<agent id> (the hivey app's ⭐ Favorites bar): that agent's card comes to the middle of the room once
+let pendingPick = '';
+{ const q = new URLSearchParams(location.search), v = q.get('view'), pk = q.get('pick'); if (VIEWS.includes(v)) ui.view = v;
+  if (pk) { pendingPick = pk; ui.view = 'room'; }
+  if (v || pk) { q.delete('view'); q.delete('pick'); history.replaceState(null, '', location.pathname + (q.size ? '?' + q : '')); } }
 ui.filter = null;  // a status filter lasts until reload: a reload always shows every agent
 if (ui.toon === undefined) ui.toon = false;
 const save = () => localStorage.setItem('hv-fleet-ship', JSON.stringify({ view: ui.view, roomTab: ui.roomTab, voice: ui.voice, toon: ui.toon, music: ui.music, ships: ui.ships, spots: ui.spots, favs: ui.favs, hvSession: ui.hvSession, pinnedSessions: ui.pinnedSessions, sessionLabels: ui.sessionLabels, taskTab: ui.taskTab, roomTheme: ui.roomTheme, tasksTheme: ui.tasksTheme, pageThemes: ui.pageThemes, space: ui.space, track: ui.track }));
@@ -821,6 +824,11 @@ function renderRoom() {
   const taskOf = new Map(tasks.map(t => [t.a.id, t]));
   roomTaskMap = taskOf;
   setRoomOf(list);
+  if (pendingPick && !tasksMode) {  // ?pick=: open the tab its card is on and bring it to the middle
+    const pa = list.find(a => a.id === pendingPick) || list.find(a => baseName(a) === pendingPick);
+    if (pa) { ui.roomTab = roomOf(pa); roomPick = pa.id; }
+    if (pa || data) pendingPick = '';  // keep it until the fleet's data has come in
+  }
   const order = { needs: 0, working: 1, done: 2, idle: 3, closed: 4 };
   const counts = Object.fromEntries(ROOM_TABS.map(([k]) => [k, list.filter(a => roomOf(a) === k).length]));
   const here = tasksMode ? tasks.map(t => t.a) : list.filter(a => roomOf(a) === ui.roomTab).sort((x, y) => order[tone(x)] - order[tone(y)] || x.name.localeCompare(y.name));

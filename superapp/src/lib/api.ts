@@ -12,6 +12,29 @@ export interface Agent {
   status: string;
   queued: number;
 }
+/** hivey: one fleet agent as the ⭐ Favorites bar gets it (fleet.json, slimmed in lib.rs fleet_favorites). */
+export interface FavAgent {
+  id: string;
+  pane?: string;
+  hv_session?: string;
+  name: string;
+  emoji?: string;
+  status?: string;
+  hibernated?: boolean;
+  asleep?: boolean;
+  stopped?: boolean;
+  outside?: boolean;
+  superapp?: { kind: string; chat: string } | null;
+  session?: string;
+  cwd?: string;
+  cli_id?: string;
+  role?: string;
+  swarm?: string;
+  schedules?: unknown[];
+  needs_you?: string | null;
+  bubble?: string | null;
+}
+
 export interface Swarm {
   slug: string;
   root: string;
@@ -92,6 +115,10 @@ export const api = {
   petUse: (id: string | null) => invoke<string>("pet_use", { id }),
   detailsWindow: (id: string, onlyIfOpen = false) => invoke<void>("details_window", { id, onlyIfOpen }),
   menuWindow: (open: boolean) => invoke<void>("menu_window", { open }),
+  /** hivey: opens or closes the ⭐ Favorites bar in its own window. */
+  favoritesWindow: (open: boolean) => invoke<void>("favorites_window", { open }),
+  /** hivey: the starred agent names and the fleet's agents (slim), for the Favorites bar. */
+  fleetFavorites: () => invoke<{ favorites: string[] | null; agents: FavAgent[] }>("fleet_favorites"),
   raiseMain: () => invoke<void>("raise_main"),
   /** Opens the agent's terminal (as its 🖥️ Terminal on the fleet page does); id is its fleet desk id. */
   agentTerminal: (id: string) => invoke<string>("agent_terminal", { id }),

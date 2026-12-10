@@ -12,6 +12,8 @@ import { buildDesks } from "./lib/desks";
 import { agentChats, type AgentChat, type Pane } from "./lib/agents";
 import { resetChatButtons, saveChatButtons, setExplainAlways, useChatButtons, useExplainAlways, withExplain, type ChatButton } from "./lib/chatButtons";
 import { Markdown } from "./render/Markdown";
+import type { FavOpen } from "./FavBar";
+import { chatAsk, FAV_CLICK_KEY, FAV_CLICKS, FAVS_OUT_KEY, loadFavClick, type FavClick } from "./lib/favorites";
 import { MediaStrip } from "./render/Media";
 import { QuestionCard } from "./render/QuestionCard";
 import { isAnswered, parsePending, type KeyStep, type PendingQuestion } from "./lib/questions";
@@ -60,7 +62,7 @@ function loadChats(): Record<string, ClaudeChat> {
 }
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-type View = { type: "claude"; id: string } | { type: "agent"; pane: string; name?: string; from?: string; details?: boolean; outside?: AgentChat } | { type: "chatgpt"; id: string } | { type: "showcase" } | { type: "settings" } | { type: "fleet"; v: string };
+type View = { type: "claude"; id: string } | { type: "agent"; pane: string; name?: string; from?: string; details?: boolean; outside?: AgentChat } | { type: "chatgpt"; id: string } | { type: "showcase" } | { type: "settings" } | { type: "fleet"; v: string; pick?: string; n?: number };
 
 /** Going back to the page open before this one (each page's ← Back pill, ⌘← or ⌘[). */
 const BackCtx = createContext<(() => void) | null>(null);
@@ -804,7 +806,7 @@ function FleetSection({ active, hidden, onOpen }: { active?: string; hidden: str
   );
 }
 
-function FleetView({ v }: { v: string }) {
+function FleetView({ v, pick, n }: { v: string; pick?: string; n?: number }) {
   const [base, setBase] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -830,7 +832,7 @@ function FleetView({ v }: { v: string }) {
       {base && (
         <>
           <BackButton floating />
-          <iframe key={`${v}-${reloads}`} className="fleet-frame" src={`${base}?view=${v}&embed=1`} title={`hivey ${label}`} onLoad={() => api.uiLog(`fleet page loaded: ${v}`)} />
+          <iframe key={`${v}-${pick ?? ""}-${n ?? 0}-${reloads}`} className="fleet-frame" src={`${base}?view=${v}&embed=1${pick ? `&pick=${encodeURIComponent(pick)}` : ""}`} title={`hivey ${label}`} onLoad={() => api.uiLog(`fleet page loaded: ${v}`)} />
           <button className="fleet-open" title="Open this view in your browser" onClick={() => api.openExternal(`${base}?view=${v}`).catch(() => {})}>↗</button>
         </>
       )}
@@ -1248,7 +1250,7 @@ function BackgroundsCard({ menuBg, setMenuBg, onChange }: { menuBg: string; setM
   );
 }
 
-function SettingsView({ menuBg, setMenuBg, onDetailsMode, onBackgrounds, navHidden, setNavHidden }: { menuBg: string; setMenuBg: (b: string) => void; onDetailsMode: (m: string) => void; onBackgrounds: (list?: { id: string; name: string; url: string }[]) => void; navHidden: string[]; setNavHidden: (h: string[]) => void }) {
+function SettingsView({ menuBg, setMenuBg, onDetailsMode, onBackgrounds, navHidden, setNavHidden, favs }: { menuBg: string; setMenuBg: (b: string) => void; onDetailsMode: (m: string) => void; onBackgrounds: (list?: { id: string; name: string; url: string }[]) => void; navHidden: string[]; setNavHidden: (h: string[]) => void; favs: FavBarSettings }) {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [check, setCheck] = useState<UpdateCheck | null>(null);
   const [checking, setChecking] = useState(false);
@@ -1336,12 +1338,35 @@ function SettingsView({ menuBg, setMenuBg, onDetailsMode, onBackgrounds, navHidd
           <div className="set-row"><span>Chat text size</span><span className="muted">⌘ + bigger · ⌘ − smaller · ⌘ 0 reset</span></div>
         </div>
         <MenuItemsCard hidden={navHidden} setHidden={setNavHidden} />
+        <FavoritesBarCard {...favs} />
         <ClaudeChatsCard />
         <ChatButtonsCard />
         <BackgroundsCard menuBg={menuBg} setMenuBg={setMenuBg} onChange={onBackgrounds} />
         <PetCard />
         <FleetSettingsCards onDetailsMode={onDetailsMode} />
       </div>
+    </div>
+  );
+}
+
+// hivey: ⚙ Settings → Favorites bar
+interface FavBarSettings { out: boolean; setOut: (on: boolean) => void; click: FavClick; setClick: (c: FavClick) => void }
+function FavoritesBarCard({ out, setOut, click, setClick }: FavBarSettings) {
+  return (
+    <div className="settings-card">
+      <h2>⭐ Favorites bar</h2>
+      <p className="muted small">The agents you starred (☆ on their cards in Agents) in a thin bar of their own, above every window, so you can switch between today's agents. Move it by its top edge.</p>
+      <label className="set-row">
+        <span>Show the Favorites bar</span>
+        <input type="checkbox" checked={out} onChange={(e) => setOut(e.target.checked)} />
+      </label>
+      <label className="set-row">
+        <span>Clicking an agent opens</span>
+        <select value={click} onChange={(e) => setClick(e.target.value as FavClick)}>
+          {FAV_CLICKS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+        </select>
+      </label>
+      <div className="set-row"><span className="muted small">Hover an agent for 💬 🖥️ 🃏 to open it another way once. An agent that is stopped or not running opens its card, where you can start it.</span></div>
     </div>
   );
 }
@@ -1564,6 +1589,12 @@ export default function App() {
   useEffect(() => localStorage.setItem(NAV_HIDDEN_KEY, JSON.stringify(navHidden)), [navHidden]);
   const [menuOut, setMenuOut] = useState(() => localStorage.getItem(MENU_OUT_KEY) === "1"); // the menu in its own window
   const [menuTick, setMenuTick] = useState(0); // the menu window (re)loaded: send it the data again
+  // hivey: the ⭐ Favorites bar in its own window, and what a click on one of its agents opens
+  const [favsOut, setFavsOut] = useState(() => localStorage.getItem(FAVS_OUT_KEY) === "1");
+  const [favClick, setFavClick] = useState<FavClick>(loadFavClick);
+  const favClickRef = useRef(favClick);
+  favClickRef.current = favClick;
+  const fleetAskRef = useRef<((d: unknown) => void) | null>(null);
 
   useEffect(() => {
     initHome().catch(() => {});
@@ -1645,9 +1676,8 @@ export default function App() {
 
   // The embedded fleet page (127.0.0.1) asks to open an agent: show its chat here, not its terminal.
   useEffect(() => {
-    const onMessage = (e: MessageEvent) => {
-      const d = e.data;
-      if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(e.origin)) return;
+    // hivey: one handler for the fleet page's asks and the ⭐ Favorites bar's (fleetAskRef)
+    const handle = (d: any) => {  // eslint-disable-line @typescript-eslint/no-explicit-any
       if (d && typeof d.hivey === "string" && d.hivey.startsWith("open-")) api.uiLog(`fleet asks: ${d.hivey} ${d.pane ?? d.id ?? d.chat ?? ""}`);
       // A link or dashboard the page wants in a new tab: your default browser (http/https only)
       if (d && d.hivey === "open-url" && typeof d.url === "string" && /^https?:\/\//.test(d.url)) {
@@ -1690,6 +1720,11 @@ export default function App() {
       // Remember the fleet view it came from: it stays lit in the menu and "← back" returns to it.
       setView((prev) => ({ type: "agent", pane, name, details: d.details === true, from: prev?.type === "fleet" ? prev.v : prev?.type === "agent" ? prev.from : undefined }));
       refreshAgents();
+    };
+    fleetAskRef.current = handle;
+    const onMessage = (e: MessageEvent) => {
+      if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(e.origin)) return;
+      handle(e.data);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -1936,12 +1971,47 @@ export default function App() {
     localStorage.setItem(MENU_OUT_KEY, menuOut ? "1" : "");
     api.menuWindow(menuOut).catch((e) => api.uiLog(`menu window: ${e}`));
   }, [menuOut]);
+  // hivey: the ⭐ Favorites bar window: open or closed as Settings says; its clicks open the agent here
+  useEffect(() => {
+    localStorage.setItem(FAVS_OUT_KEY, favsOut ? "1" : "");
+    api.favoritesWindow(favsOut).catch((e) => api.uiLog(`favorites window: ${e}`));
+  }, [favsOut]);
+  useEffect(() => {
+    const raise = () => api.raiseMain().catch((err) => api.uiLog(`raise app: ${err}`));
+    // n: a new page each click, so the same favorite clicked again comes back to the middle
+    const card = (pick: string) => { setView({ type: "fleet", v: "room", pick, n: Date.now() }); raise(); };
+    const uns = [
+      listen("favs-closed", () => setFavsOut(false)),
+      listen<FavOpen>("favs-open", (e) => {
+        const { name, agent, how } = e.payload;
+        const mode = how ?? favClickRef.current;
+        api.uiLog(`favorites bar: ${mode} ${name}`);
+        // not running now: its card in Agents, where it can be started
+        if (!agent) return card(name);
+        // the terminal comes to the front by itself: the app stays behind it (app chats have none)
+        if (mode === "terminal" && !agent.superapp) {
+          api.agentTerminal(agent.id).catch((err) => {  // no terminal to show: its card instead
+            api.uiLog(`favorites terminal: ${err}`);
+            card(agent.id);
+          });
+          return;
+        }
+        const ask = mode === "card" ? null : chatAsk(agent);
+        // a stopped or asleep agent has no chat yet: its card, with its Start button
+        if (!ask || !fleetAskRef.current) return card(agent.id);
+        fleetAskRef.current(ask);
+        raise();
+      }),
+    ];
+    return () => uns.forEach((u) => u.then((f) => f()));
+  }, []);
 
   return (
     <div className={`app ${bg[0] !== "plain" ? "themed" : ""}`} style={{ "--acc": bg[2] } as CSSProperties}>
       {!menuOut && <aside ref={menu.card} className={`sidebar ${menu.m.folded ? "folded" : ""}`} style={{ left: menu.m.x, top: menu.m.y, ...menuBgStyle(pages.map.menu) }}>
         <div className="brand" onPointerDown={menu.onGrab} onDoubleClick={menu.toggle} title="Drag to move · double-click to fold">
           <span className="logo"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="9" fill="#9befc8" /><path d="M10 9h7v9h6V9h7v23h-7V22h-6v10h-7z" fill="#122319" /></svg></span><span className="brand-name">hivey</span>
+          <button className={`fold popout${favsOut ? " on" : ""}`} onClick={() => setFavsOut((x) => !x)} title={favsOut ? "Hide the ⭐ Favorites bar" : "Show your ⭐ favorite agents in a bar above every window"}>⭐</button>
           <button className="fold popout" onClick={() => setMenuOut(true)} title="Move the menu into its own window, anywhere on the screen">⧉</button>
           <button className="fold" onClick={menu.toggle} title={menu.m.folded ? "Open the menu" : "Fold the menu"}>{menu.m.folded ? "▸" : "–"}</button>
         </div>
@@ -1971,11 +2041,12 @@ export default function App() {
             <div className="muted pad">{hiveyError ?? `Looking for ${view.name ?? "the agent"}'s chat… (it is not in hivey's pane list yet)`}</div>
           </div>
         ) : view?.type === "fleet" ? (
-          <FleetView v={view.v} />
+          <FleetView v={view.v} pick={view.pick} n={view.n} />
         ) : view?.type === "showcase" ? (
           <ShowcaseView />
         ) : view?.type === "settings" ? (
-          <SettingsView menuBg={pages.map.menu} setMenuBg={(v) => pages.set("menu", v)} onDetailsMode={setDetailsMode} onBackgrounds={onBackgrounds} navHidden={navHidden} setNavHidden={setNavHidden} />
+          <SettingsView menuBg={pages.map.menu} setMenuBg={(v) => pages.set("menu", v)} onDetailsMode={setDetailsMode} onBackgrounds={onBackgrounds} navHidden={navHidden} setNavHidden={setNavHidden}
+            favs={{ out: favsOut, setOut: setFavsOut, click: favClick, setClick: (c) => { setFavClick(c); localStorage.setItem(FAV_CLICK_KEY, c); } }} />
         ) : cgActive ? (
           <ChatGptView
             key={cgActive.id}

@@ -588,3 +588,29 @@ body.resizing-chat iframe { pointer-events: none; }
   animation: wsweep 1.8s ease-in-out infinite alternate; }
 .app.themed .working-now::after { background: linear-gradient(90deg, transparent, rgb(var(--acc)), transparent); box-shadow: 0 0 10px rgb(var(--acc)); }
 @keyframes wsweep { from { left: -5%; } to { left: 75%; } }
+
+/* hivey: the ⭐ Favorites bar in its own window (FavBar.tsx): one row of your starred agents. The top
+   28px is the window's transparent title bar, where you move it. */
+.favbar { height: 100vh; box-sizing: border-box; padding: 28px 10px 10px; display: flex; gap: 10px; align-items: stretch;
+  background: radial-gradient(120% 140% at 0% 0%, rgba(245,184,61,.10), transparent 60%), #0c0f17; }
+.favbar-head { flex: none; display: grid; place-items: center; width: 34px; font-size: 20px; border-radius: 12px;
+  background: rgba(245,184,61,.12); border: 1px solid rgba(245,184,61,.35); }
+.favbar-row { flex: 1; display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; align-items: stretch; scrollbar-width: thin; }
+.favbar-row > .muted { align-self: center; }
+.favcard { --tc: 148 163 184; position: relative; flex: none; display: flex; align-items: center; gap: 9px; min-width: 150px; max-width: 220px;
+  padding: 6px 12px; border-radius: 14px; cursor: pointer; user-select: none; -webkit-user-select: none;
+  background: rgba(var(--tc) / .10); border: 1.5px solid rgba(var(--tc) / .55); transition: background .15s, transform .15s; }
+.favcard:hover { background: rgba(var(--tc) / .2); transform: translateY(-1px); }
+.favcard.off { opacity: .55; border-style: dashed; }
+.favcard-ic { font-size: 24px; line-height: 1; }
+.favcard-body { display: flex; flex-direction: column; min-width: 0; }
+.favcard-nm { font-weight: 700; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.favcard-nm i { font-style: normal; font-weight: 500; color: var(--muted); }
+.favcard-st { display: flex; align-items: center; gap: 5px; font-size: 12px; color: rgb(var(--tc)); white-space: nowrap; }
+.favcard-st b { width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--tc)); }
+.favcard.working .favcard-st b { box-shadow: 0 0 0 0 rgba(var(--tc) / .6); animation: fav-pulse 1.6s infinite; }
+@keyframes fav-pulse { 70% { box-shadow: 0 0 0 6px rgba(var(--tc) / 0); } 100% { box-shadow: 0 0 0 0 rgba(var(--tc) / 0); } }
+.favcard-acts { position: absolute; top: 3px; right: 4px; display: none; gap: 2px; }
+.favcard:hover .favcard-acts { display: flex; }
+.favcard-acts button { padding: 0 3px; font-size: 11px; line-height: 16px; border-radius: 5px; background: rgba(12,15,23,.85); }
+@media (prefers-reduced-motion: reduce) { .favcard.working .favcard-st b { animation: none; } }
