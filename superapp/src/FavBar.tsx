@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { emitTo } from "@tauri-apps/api/event";
 import { api } from "./lib/api";
-import { favoriteCards, tone, TONE_LABEL, type FavCard, type FavClick } from "./lib/favorites";
+import { favoriteCards, taskOf, tone, TONE_LABEL, type FavCard, type FavClick } from "./lib/favorites";
 
 const TONE_RGB: Record<string, string> = { working: "74 222 128", needs: "250 204 21", done: "56 189 248", idle: "148 163 184", closed: "139 92 246" };
 
@@ -13,9 +13,12 @@ export interface FavOpen {
   agent: FavCard["top"];
   /** a hover button's choice; without it the main window uses the Settings choice */
   how?: FavClick;
+  /** from the 📋 Tasks bar: its card is the one on the Tasks page */
+  tasks?: boolean;
 }
 
-export function FavBarApp() {
+/** tasks: the 📋 Tasks bar (index.html?favs=tasks): each favorite's current task instead of its state. */
+export function FavBarApp({ tasks = false }: { tasks?: boolean }) {
   const [cards, setCards] = useState<FavCard[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const load = useCallback(() => {
@@ -37,30 +40,32 @@ export function FavBarApp() {
     };
   }, [load]);
   const open = (c: FavCard, how?: FavClick) => {
-    const msg: FavOpen = { name: c.name, agent: c.top, how };
+    const msg: FavOpen = { name: c.name, agent: c.top, how, tasks };
     emitTo("main", "favs-open", msg).catch((e) => api.uiLog(`favorites bar: ${e}`));
   };
   return (
-    <div className="favbar">
-      <div className="favbar-head" title="Your ⭐ favorite agents: star or unstar them on their cards in Agents">⭐</div>
+    <div className={`favbar${tasks ? " tasks" : ""}`}>
+      <div className="favbar-head" title={tasks ? "What your ⭐ favorite agents are on: star or unstar them on their cards in Agents or Tasks" : "Your ⭐ favorite agents: star or unstar them on their cards in Agents"}>{tasks ? "📋" : "⭐"}</div>
       <div className="favbar-row">
         {!cards && !err && <span className="muted small">reading your favorites…</span>}
         {err && !cards && <span className="muted small">{err}</span>}
         {cards && cards.length === 0 && <span className="muted small">No favorites yet: click ☆ on an agent's card in Agents.</span>}
         {cards?.map((c) => {
           const t = c.top ? tone(c.top) : "closed";
+          const task = tasks && c.top ? taskOf(c.top) : null;
           return (
             <div key={c.name} className={`favcard ${t}${c.top ? "" : " off"}`} style={{ "--tc": TONE_RGB[t] } as CSSProperties}
-              title={`${c.name}${c.top?.bubble ? `: ${c.top.bubble}` : ""}`} onClick={() => open(c)}>
+              title={task ? `${c.name}: ${task.title}` : `${c.name}${c.top?.bubble ? `: ${c.top.bubble}` : ""}`} onClick={() => open(c)}>
               <span className="favcard-ic">{c.top?.emoji || "🤖"}</span>
               <span className="favcard-body">
-                <span className="favcard-nm">{c.name}{c.sessions > 1 && <i> ×{c.sessions}</i>}</span>
-                <span className="favcard-st"><b />{c.top ? (c.top.stopped ? "Stopped" : c.top.hibernated ? "Hibernated" : TONE_LABEL[t]) : "Not running"}</span>
+                {task && <span className="favcard-tw">{c.name}</span>}
+                <span className="favcard-nm">{task ? task.title : c.name}{!task && c.sessions > 1 && <i> ×{c.sessions}</i>}</span>
+                <span className="favcard-st"><b />{task ? task.label : c.top ? (c.top.stopped ? "Stopped" : c.top.hibernated ? "Hibernated" : TONE_LABEL[t]) : "Not running"}</span>
               </span>
               <span className="favcard-acts" onClick={(e) => e.stopPropagation()}>
                 <button title="Open its rich chat in the app" onClick={() => open(c, "chat")}>💬</button>
                 {!c.top?.superapp && <button title="Open its terminal" onClick={() => open(c, "terminal")}>🖥️</button>}
-                <button title="Show its card in Agents" onClick={() => open(c, "card")}>🃏</button>
+                <button title={tasks ? "Show its task card in Tasks" : "Show its card in Agents"} onClick={() => open(c, "card")}>🃏</button>
               </span>
             </div>
           );

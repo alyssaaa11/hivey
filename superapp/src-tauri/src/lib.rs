@@ -988,11 +988,23 @@ fn favs_pos_file() -> PathBuf {
     home_dir().join(".hivey/superapp/favorites-window.json")
 }
 
+/// The same for the 📋 Tasks bar (the favorites' current tasks).
+fn favtasks_pos_file() -> PathBuf {
+    home_dir().join(".hivey/superapp/favorite-tasks-window.json")
+}
+
 /// Opens the ⭐ Favorites bar (the agents you starred on the fleet page) in its own thin window, above
-/// other windows and movable anywhere, or closes it.
+/// other windows and movable anywhere, or closes it. tasks: the 📋 Tasks bar instead (each favorite's
+/// current task, from the fleet's Tasks page), a window of its own.
 #[tauri::command]
-fn favorites_window(app: AppHandle, open: bool) -> Result<(), String> {
-    if let Some(w) = app.get_webview_window("favs") {
+fn favorites_window(app: AppHandle, open: bool, tasks: Option<bool>) -> Result<(), String> {
+    let tasks = tasks.unwrap_or(false);
+    let (label, url, title, pos) = if tasks {
+        ("favtasks", "index.html?favs=tasks", "hivey · favorite tasks", favtasks_pos_file())
+    } else {
+        ("favs", "index.html?favs=1", "hivey · favorites", favs_pos_file())
+    };
+    if let Some(w) = app.get_webview_window(label) {
         if open {
             let _ = w.show();
             let _ = w.set_focus();
@@ -1004,8 +1016,8 @@ fn favorites_window(app: AppHandle, open: bool) -> Result<(), String> {
     if !open {
         return Ok(());
     }
-    let w = tauri::WebviewWindowBuilder::new(&app, "favs", tauri::WebviewUrl::App("index.html?favs=1".into()))
-        .title("hivey · favorites")
+    let w = tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::App(url.into()))
+        .title(title)
         .inner_size(560.0, 104.0)
         .min_inner_size(170.0, 80.0)
         .always_on_top(true)
@@ -1016,7 +1028,7 @@ fn favorites_window(app: AppHandle, open: bool) -> Result<(), String> {
         .accept_first_mouse(true)
         .build()
         .map_err(|e| format!("could not open the favorites bar: {e}"))?;
-    restore_window(&w, &favs_pos_file());
+    restore_window(&w, &pos);
     Ok(())
 }
 
@@ -1038,9 +1050,9 @@ async fn fleet_favorites() -> Result<Value, String> {
         .arg(format!("{origin}/hv-fleet-settings"));
     let o = run_cmd(c, Duration::from_secs(15)).await?;
     let settings: Value = serde_json::from_str(&o.stdout).map_err(|_| "the fleet server did not answer with its settings".to_string())?;
-    const KEEP: [&str; 18] = [
+    const KEEP: [&str; 20] = [
         "id", "pane", "hv_session", "name", "emoji", "status", "hibernated", "asleep", "stopped", "outside", "superapp",
-        "session", "cwd", "cli_id", "role", "swarm", "schedules", "last_activity",
+        "session", "cwd", "cli_id", "role", "swarm", "schedules", "last_activity", "you_at", "task_log",
     ];
     let agents: Vec<Value> = data["agents"]
         .as_array()
@@ -1055,6 +1067,9 @@ async fn fleet_favorites() -> Result<Value, String> {
                     }
                     m.insert("needs_you".into(), a["summary"]["needs_you"].clone());
                     m.insert("bubble".into(), a["summary"]["bubble"].clone());
+                    // the 📋 Tasks bar's title: the model's few words for your task, else its current job
+                    m.insert("task".into(), a["summary"]["task"].clone());
+                    m.insert("job".into(), a["summary"]["job"].clone());
                     Value::Object(m)
                 })
                 .collect()
@@ -1207,6 +1222,7 @@ fn save_menu_window(w: &tauri::Window) {
     let file = match w.label() {
         "details" => details_pos_file(),
         "favs" => favs_pos_file(),
+        "favtasks" => favtasks_pos_file(),
         _ => menu_pos_file(),
     };
     save_window(w, &file);
@@ -1226,10 +1242,13 @@ pub fn run() {
     let result = tauri::Builder::default()
         .manage(Running::default())
         .on_window_event(|w, ev| match (w.label(), ev) {
-            ("menu" | "details" | "favs", tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) => save_menu_window(w),
+            ("menu" | "details" | "favs" | "favtasks", tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) => save_menu_window(w),
             // hivey: closing the Favorites bar window turns it off in Settings too
             ("favs", tauri::WindowEvent::Destroyed) => {
                 let _ = w.app_handle().emit_to("main", "favs-closed", ());
+            }
+            ("favtasks", tauri::WindowEvent::Destroyed) => {
+                let _ = w.app_handle().emit_to("main", "favtasks-closed", ());
             }
             // Closing the menu window puts the menu back in the app.
             ("menu", tauri::WindowEvent::Destroyed) => {

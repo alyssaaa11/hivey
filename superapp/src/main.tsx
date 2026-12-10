@@ -18,6 +18,7 @@ document.addEventListener("securitypolicyviolation", (e) => {
 const root = document.getElementById("root");
 // index.html?menu=1 is the menu popped out into its own window.
 const menuWindow = new URLSearchParams(location.search).get("menu") === "1";
-// hivey: index.html?favs=1 is the ⭐ Favorites bar in its own window.
-const favsWindow = new URLSearchParams(location.search).get("favs") === "1";
-if (root) createRoot(root).render(<StrictMode>{favsWindow ? <FavBarApp /> : menuWindow ? <MenuWindowApp /> : <App />}</StrictMode>);
+// hivey: index.html?favs=1 is the ⭐ Favorites bar in its own window; ?favs=tasks the 📋 Tasks bar.
+const favsParam = new URLSearchParams(location.search).get("favs");
+const favsWindow = favsParam === "1" || favsParam === "tasks";
+if (root) createRoot(root).render(<StrictMode>{favsWindow ? <FavBarApp tasks={favsParam === "tasks"} /> : menuWindow ? <MenuWindowApp /> : <App />}</StrictMode>);

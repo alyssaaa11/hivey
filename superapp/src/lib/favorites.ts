@@ -10,6 +10,8 @@ export const FAV_CLICKS: [FavClick, string][] = [
 ];
 export const FAV_CLICK_KEY = "superapp.favs.click";
 export const FAVS_OUT_KEY = "superapp.favsOut.v1";
+/** the 📋 Tasks bar (each favorite's current task) is open */
+export const FAVTASKS_OUT_KEY = "superapp.favTasksOut.v1";
 export const loadFavClick = (): FavClick => {
   const v = localStorage.getItem(FAV_CLICK_KEY);
   return v === "terminal" || v === "card" ? v : "chat";
@@ -56,4 +58,40 @@ export function chatAsk(a: FavAgent): Record<string, unknown> | null {
   if (!a.pane || a.asleep || a.outside || a.stopped) return null;
   const hv = a.hv_session && a.hv_session !== "default" ? a.hv_session : undefined;
   return { hivey: "open-agent", pane: a.pane, name: a.name, details: false, ...(hv ? { hvSession: hv } : {}) };
+}
+
+// ---------- the 📋 Tasks bar: each favorite's current task (fleet.js taskTitle / taskLabel) ----------
+
+/** When, as the fleet's Tasks page says it: "14:05" today, "Tue 14:05" this week, else "Dec 3". */
+export function taskWhen(iso: string | undefined, now = new Date()): string {
+  const d = new Date(iso || "");
+  if (!iso || isNaN(d.getTime())) return "";
+  const hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return hm;
+  if (now.getTime() - d.getTime() < 6 * 86400e3) return d.toLocaleDateString([], { weekday: "short" }) + " " + hm;
+  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+export interface FavTask {
+  /** the task in a few words */
+  title: string;
+  /** "✅ Finished · 14:05", or its state and when you asked: "Running · 13:50" */
+  label: string;
+  finished: boolean;
+}
+
+/** The task an agent is on, or last finished, as its card on the fleet's Tasks page shows it. */
+export function taskOf(a: FavAgent, now = new Date()): FavTask {
+  // you asked it since its last activity (6 h slack): the task is yours
+  const mine = !!a.you_at && Date.parse(a.you_at) >= Date.parse(a.last_activity || "") - 6 * 3600e3;
+  const fin = a.task_log?.done_at;
+  // a finish older than your latest request belongs to the task before it (5 s slack)
+  const doneAt = fin && !(mine && Date.parse(fin) < Date.parse(a.you_at || "") - 5e3) ? fin : null;
+  const title = (doneAt || !fin ? a.task_log?.title : null) || (mine && a.task) || a.job || baseName(a);
+  const t = tone(a);
+  const finished = !!doneAt && !a.asleep && !a.hibernated && a.status !== "working" && t !== "needs";
+  if (finished) return { title, label: `✅ Finished · ${taskWhen(doneAt!, now)}`, finished };
+  const state = a.stopped ? "Stopped" : a.hibernated ? "Hibernated" : TONE_LABEL[t];
+  const when = taskWhen(mine ? a.you_at : a.last_activity, now);
+  return { title, label: when ? `${state} · ${when}` : state, finished };
 }

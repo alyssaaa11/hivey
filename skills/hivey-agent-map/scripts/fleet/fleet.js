@@ -820,7 +820,13 @@ const wallHead = (w, icon, n, tip) =>
 function renderRoom() {
   if (document.activeElement?.matches?.('#room [data-goal], #room .newsess input, #room .wname-edit')) return;  // you are typing an Auto Mode goal
   const tasksMode = ui.view === 'tasks';  // 📋 Tasks: the same room, one card per task you started
-  const list = agents.filter(visible), allTasks = tasksMode ? myTasks() : [], tasks = allTasks.filter(t => t.group === ui.taskTab);
+  const list = agents.filter(visible), allTasks = tasksMode ? myTasks() : [];
+  if (pendingPick && tasksMode) {  // ?pick= on 📋 Tasks (the app's Tasks bar): open the tab its task is on
+    const pt = allTasks.find(t => t.a.id === pendingPick) || allTasks.find(t => t.a.role !== 'member' && baseName(t.a) === pendingPick);
+    if (pt) { ui.taskTab = pt.group; roomPick = pt.a.id; }
+    if (pt || data) pendingPick = '';
+  }
+  const tasks = allTasks.filter(t => t.group === ui.taskTab);
   const taskOf = new Map(tasks.map(t => [t.a.id, t]));
   roomTaskMap = taskOf;
   setRoomOf(list);
@@ -847,7 +853,7 @@ function renderRoom() {
   const pick = here.find(a => a.id === roomPick);
   // ⭐ Favorites: a copy of each starred agent's card (its top session) in a row above the walls
   const favs = groups.filter(g => isFav(g[0]));
-  const favRow = favs.length ? `<div class="favs"><div class="fhead"><span class="wico">⭐</span><span class="wname">Favorites</span><span class="wcnt">${favs.length}</span></div>${EMBED ? '<button class="favout" data-favout title="Move Favorites into a floating bar of its own, above every window">⧉</button>' : ''}
+  const favRow = favs.length ? `<div class="favs"><div class="fhead"><span class="wico">⭐</span><span class="wname">Favorites</span><span class="wcnt">${favs.length}</span></div>${EMBED ? `<button class="favout" data-favout title="${tasksMode ? 'Show what your favorites are on in a floating Tasks bar of its own, above every window' : 'Move Favorites into a floating bar of its own, above every window'}">⧉</button>` : ''}
       <div class="frow">${favs.map(g => tasksMode ? taskTile(taskOf.get(g[0].id)) : roomTile(g[0])).join('')}</div></div>` : '';
   const room = $('#room');
   room.innerHTML = `<div class="rtabs">${sessPicker()}${tasksMode ? taskTabs(allTasks) : ROOM_TABS.map(([k, label, tip]) =>
@@ -959,7 +965,7 @@ function renderRoom() {
   room.querySelectorAll('[data-favout]').forEach(b => {
     b.addEventListener('pointerdown', e => e.stopPropagation());  // not a drag of the room
     b.addEventListener('dblclick', e => e.stopPropagation());
-    b.addEventListener('click', e => { e.stopPropagation(); window.parent.postMessage({ hivey: 'favs-out' }, '*'); });
+    b.addEventListener('click', e => { e.stopPropagation(); window.parent.postMessage({ hivey: 'favs-out', tasks: ui.view === 'tasks' }, '*'); });
   });
   room.querySelectorAll('[data-fav]').forEach(b => {
     b.addEventListener('pointerdown', e => e.stopPropagation());  // not a card drag

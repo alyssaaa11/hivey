@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatAsk, favoriteCards, tone } from "./favorites";
+import { chatAsk, favoriteCards, taskOf, tone } from "./favorites";
 import type { FavAgent } from "./api";
 
 const a = (o: Partial<FavAgent>): FavAgent => ({ id: o.name ?? "x", name: "x", ...o });
@@ -32,5 +32,25 @@ describe("chatAsk", () => {
     expect(chatAsk(a({ outside: true, session: "s", cli_id: "claude", cwd: "~" }))).toMatchObject({ hivey: "open-outside" });
     expect(chatAsk(a({ pane: "p", stopped: true }))).toBeNull();
     expect(chatAsk(a({ pane: "p", asleep: true }))).toBeNull();
+  });
+});
+
+describe("taskOf", () => {
+  const now = new Date("2026-12-10T15:00:00");
+  it("a logged, finished task says so", () => {
+    const t = taskOf(a({ status: "done", you_at: "2026-12-10T13:00:00", last_activity: "2026-12-10T14:00:00", task_log: { title: "Fix login", done_at: "2026-12-10T14:00:00" } }), now);
+    expect(t.title).toBe("Fix login");
+    expect(t.finished).toBe(true);
+    expect(t.label).toMatch(/^✅ Finished · /);
+  });
+  it("a new request after the finish is the open task: the model's words and its state", () => {
+    const t = taskOf(a({ status: "working", you_at: "2026-12-10T14:30:00", last_activity: "2026-12-10T14:31:00", task: "Add dark mode", task_log: { title: "Fix login", done_at: "2026-12-10T14:00:00" } }), now);
+    expect(t.title).toBe("Add dark mode");
+    expect(t.finished).toBe(false);
+    expect(t.label).toMatch(/^Running · /);
+  });
+  it("no task words: its job, else its name", () => {
+    expect(taskOf(a({ name: "x-content · s2", job: "Drafting posts" }), now).title).toBe("Drafting posts");
+    expect(taskOf(a({ name: "x-content · s2" }), now).title).toBe("x-content");
   });
 });

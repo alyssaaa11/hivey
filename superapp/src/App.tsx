@@ -13,7 +13,7 @@ import { agentChats, type AgentChat, type Pane } from "./lib/agents";
 import { resetChatButtons, saveChatButtons, setExplainAlways, useChatButtons, useExplainAlways, withExplain, type ChatButton } from "./lib/chatButtons";
 import { Markdown } from "./render/Markdown";
 import type { FavOpen } from "./FavBar";
-import { chatAsk, FAV_CLICK_KEY, FAV_CLICKS, FAVS_OUT_KEY, loadFavClick, type FavClick } from "./lib/favorites";
+import { chatAsk, FAV_CLICK_KEY, FAV_CLICKS, FAVS_OUT_KEY, FAVTASKS_OUT_KEY, loadFavClick, type FavClick } from "./lib/favorites";
 import { MediaStrip } from "./render/Media";
 import { QuestionCard } from "./render/QuestionCard";
 import { isAnswered, parsePending, type KeyStep, type PendingQuestion } from "./lib/questions";
@@ -1350,8 +1350,8 @@ function SettingsView({ menuBg, setMenuBg, onDetailsMode, onBackgrounds, navHidd
 }
 
 // hivey: ⚙ Settings → Favorites bar
-interface FavBarSettings { out: boolean; setOut: (on: boolean) => void; click: FavClick; setClick: (c: FavClick) => void }
-function FavoritesBarCard({ out, setOut, click, setClick }: FavBarSettings) {
+interface FavBarSettings { out: boolean; setOut: (on: boolean) => void; tasksOut: boolean; setTasksOut: (on: boolean) => void; click: FavClick; setClick: (c: FavClick) => void }
+function FavoritesBarCard({ out, setOut, tasksOut, setTasksOut, click, setClick }: FavBarSettings) {
   return (
     <div className="settings-card">
       <h2>⭐ Favorites bar</h2>
@@ -1361,12 +1361,16 @@ function FavoritesBarCard({ out, setOut, click, setClick }: FavBarSettings) {
         <input type="checkbox" checked={out} onChange={(e) => setOut(e.target.checked)} />
       </label>
       <label className="set-row">
+        <span>Show the 📋 Tasks bar (what each favorite is on)</span>
+        <input type="checkbox" checked={tasksOut} onChange={(e) => setTasksOut(e.target.checked)} />
+      </label>
+      <label className="set-row">
         <span>Clicking an agent opens</span>
         <select value={click} onChange={(e) => setClick(e.target.value as FavClick)}>
           {FAV_CLICKS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
         </select>
       </label>
-      <div className="set-row"><span className="muted small">Hover an agent for 💬 🖥️ 🃏 to open it another way once. An agent that is stopped or not running opens its card, where you can start it.</span></div>
+      <div className="set-row"><span className="muted small">⧉ on the Favorites panel in Agents or Tasks opens its bar. Hover an agent for 💬 🖥️ 🃏 to open it another way once (🃏 in the Tasks bar shows its card in Tasks). An agent that is stopped or not running opens its card, where you can start it.</span></div>
     </div>
   );
 }
@@ -1591,6 +1595,7 @@ export default function App() {
   const [menuTick, setMenuTick] = useState(0); // the menu window (re)loaded: send it the data again
   // hivey: the ⭐ Favorites bar in its own window, and what a click on one of its agents opens
   const [favsOut, setFavsOut] = useState(() => localStorage.getItem(FAVS_OUT_KEY) === "1");
+  const [favTasksOut, setFavTasksOut] = useState(() => localStorage.getItem(FAVTASKS_OUT_KEY) === "1");
   const [favClick, setFavClick] = useState<FavClick>(loadFavClick);
   const favClickRef = useRef(favClick);
   favClickRef.current = favClick;
@@ -1681,9 +1686,11 @@ export default function App() {
       if (d && typeof d.hivey === "string" && d.hivey.startsWith("open-")) api.uiLog(`fleet asks: ${d.hivey} ${d.pane ?? d.id ?? d.chat ?? ""}`);
       // hivey: ⧉ Pop out on the fleet's Favorites row: the ⭐ Favorites bar in its own window
       if (d && d.hivey === "favs-out") {
-        // open it now, even when Settings already says on (a window that failed or was lost reopens)
-        setFavsOut(true);
-        api.favoritesWindow(true).then(() => api.uiLog("favorites bar: opened"), (err) => api.uiLog(`favorites window: ${err}`));
+        // open it now, even when Settings already says on (a window that failed or was lost reopens);
+        // from the Tasks page: the 📋 Tasks bar
+        const tasks = d.tasks === true;
+        (tasks ? setFavTasksOut : setFavsOut)(true);
+        api.favoritesWindow(true, tasks).then(() => api.uiLog(`${tasks ? "tasks" : "favorites"} bar: opened`), (err) => api.uiLog(`favorites window: ${err}`));
         return;
       }
       // A link or dashboard the page wants in a new tab: your default browser (http/https only)
@@ -1984,13 +1991,21 @@ export default function App() {
     api.favoritesWindow(favsOut).then(() => api.uiLog(`favorites bar: ${favsOut ? "on" : "off"}`), (e) => api.uiLog(`favorites window: ${e}`));
   }, [favsOut]);
   useEffect(() => {
+    localStorage.setItem(FAVTASKS_OUT_KEY, favTasksOut ? "1" : "");
+    api.favoritesWindow(favTasksOut, true).then(() => api.uiLog(`tasks bar: ${favTasksOut ? "on" : "off"}`), (e) => api.uiLog(`tasks window: ${e}`));
+  }, [favTasksOut]);
+  useEffect(() => {
     const raise = () => api.raiseMain().catch((err) => api.uiLog(`raise app: ${err}`));
     // n: a new page each click, so the same favorite clicked again comes back to the middle
-    const card = (pick: string) => { setView({ type: "fleet", v: "room", pick, n: Date.now() }); raise(); };
+    // the 📋 Tasks bar's cards are on the Tasks page
+    let onTasks = false;
+    const card = (pick: string) => { setView({ type: "fleet", v: onTasks ? "tasks" : "room", pick, n: Date.now() }); raise(); };
     const uns = [
       listen("favs-closed", () => setFavsOut(false)),
+      listen("favtasks-closed", () => setFavTasksOut(false)),
       listen<FavOpen>("favs-open", (e) => {
-        const { name, agent, how } = e.payload;
+        const { name, agent, how, tasks } = e.payload;
+        onTasks = tasks === true;
         const mode = how ?? favClickRef.current;
         api.uiLog(`favorites bar: ${mode} ${name}`);
         // not running now: its card in Agents, where it can be started
@@ -2053,7 +2068,7 @@ export default function App() {
           <ShowcaseView />
         ) : view?.type === "settings" ? (
           <SettingsView menuBg={pages.map.menu} setMenuBg={(v) => pages.set("menu", v)} onDetailsMode={setDetailsMode} onBackgrounds={onBackgrounds} navHidden={navHidden} setNavHidden={setNavHidden}
-            favs={{ out: favsOut, setOut: setFavsOut, click: favClick, setClick: (c) => { setFavClick(c); localStorage.setItem(FAV_CLICK_KEY, c); } }} />
+            favs={{ out: favsOut, setOut: setFavsOut, tasksOut: favTasksOut, setTasksOut: setFavTasksOut, click: favClick, setClick: (c) => { setFavClick(c); localStorage.setItem(FAV_CLICK_KEY, c); } }} />
         ) : cgActive ? (
           <ChatGptView
             key={cgActive.id}

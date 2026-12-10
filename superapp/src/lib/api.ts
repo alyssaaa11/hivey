@@ -33,6 +33,12 @@ export interface FavAgent {
   schedules?: unknown[];
   needs_you?: string | null;
   bubble?: string | null;
+  last_activity?: string;
+  /** the 📋 Tasks bar: when you last asked it something, the task the agent logged, the model's words */
+  you_at?: string;
+  task_log?: { title?: string; done?: string; done_at?: string } | null;
+  task?: string | null;
+  job?: string | null;
 }
 
 export interface Swarm {
@@ -116,7 +122,7 @@ export const api = {
   detailsWindow: (id: string, onlyIfOpen = false) => invoke<void>("details_window", { id, onlyIfOpen }),
   menuWindow: (open: boolean) => invoke<void>("menu_window", { open }),
   /** hivey: opens or closes the ⭐ Favorites bar in its own window. */
-  favoritesWindow: (open: boolean) => invoke<void>("favorites_window", { open }),
+  favoritesWindow: (open: boolean, tasks = false) => invoke<void>("favorites_window", { open, tasks }),
   /** hivey: the starred agent names and the fleet's agents (slim), for the Favorites bar. */
   fleetFavorites: () => invoke<{ favorites: string[] | null; agents: FavAgent[] }>("fleet_favorites"),
   raiseMain: () => invoke<void>("raise_main"),
