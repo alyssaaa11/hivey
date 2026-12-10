@@ -479,6 +479,18 @@ body.resizing-chat iframe { pointer-events: none; }
 /* an agent chat's one-click Claude Code commands (compact, clear) */
 /* The chat's one-click buttons and context meter, just above the message box. */
 .chat-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px 2px; }
+/* hivey: your prompts in their own colour (⚙ Settings → Look), and ↑ My prompt jumping back to them */
+html.mine-color .msg.user .bubble, html.mine-color .app.themed .msg.user .bubble {
+  background: linear-gradient(180deg, rgba(var(--mine) / .5), rgba(var(--mine) / .3)); border: 1px solid rgba(var(--mine) / .9);
+  color: #fff; box-shadow: 0 0 18px rgba(var(--mine) / .3), 0 6px 18px rgba(0,0,0,.3); }
+.msg.user .bubble.flash { animation: mineflash 1.4s ease-out; }
+@keyframes mineflash { 0%, 40% { outline: 3px solid rgba(var(--mine, 94 234 212) / .95); outline-offset: 3px; } 100% { outline: 3px solid transparent; outline-offset: 8px; } }
+.agent-cmds button.to-prompt { border-color: rgba(var(--mine, 94 234 212) / .7); }
+.prompt-colors { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.prompt-colors button { width: 26px; height: 26px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.prompt-colors button.on { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,.25); }
+.prompt-colors button.off { width: auto; padding: 0 10px; border-radius: 13px; background: #232a3a; color: #e5e7eb; font-size: 12px; }
+.prompt-colors input[type=color] { width: 30px; height: 26px; padding: 0; border: 0; background: none; cursor: pointer; }
 .agent-cmds { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .agent-cmds button, .agent-cmds select { font-size: 14px; font-weight: 600; padding: 7px 14px; border-radius: 999px; border: 1px solid rgba(94, 234, 212, .45); background: rgba(16, 40, 44, .75); color: #e6fffb; cursor: pointer; transition: background .15s, border-color .15s; }
 .agent-cmds button:hover:not(:disabled), .agent-cmds select:hover { background: rgba(20, 70, 72, .9); border-color: rgba(94, 234, 212, .8); }

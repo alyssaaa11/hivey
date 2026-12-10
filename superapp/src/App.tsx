@@ -5,6 +5,7 @@ import { getCurrentWindow, PhysicalPosition } from "@tauri-apps/api/window";
 import { applyEvent, applyLines, userMessage, type Chat } from "./lib/claude";
 import { UsageBar } from "./UsageBar";
 import { loadUsageBar, USAGE_BAR_KEY } from "./lib/usage";
+import { loadPromptColor, PROMPT_COLORS, savePromptColor } from "./lib/promptColor";
 import { api, initHome, onClaude, onUpdate, type AppInfo, type FleetSettings, type Swarm, type UpdateCheck } from "./lib/api";
 import { findMedia } from "./lib/media";
 import { Conversation } from "./render/MessageView";
@@ -347,6 +348,8 @@ function AgentView({ a, detailsMode, openDetails, onMoved }: { a: AgentChat; det
         {note && <div className="muted small">{note}</div>}
       </div>
       <div className="chat-actions">
+        <span className="agent-cmds"><button className="to-prompt" title="Scroll up to your last prompt (click again for the one before)"
+          onClick={() => jumpToPrompt(ref.current)}>⬆ My prompt</button></span>
         {!pending && <AgentCommands a={a} onNote={setNote} send={send} />}
         <ContextMeter context={chat.context} />
       </div>
@@ -383,6 +386,20 @@ function AgentView({ a, detailsMode, openDetails, onMoved }: { a: AgentChat; det
     {detailsMode !== "window" && showDetails && <AgentDetails id={a.id} />}
     </div>
   );
+}
+
+/** hivey: ⬆ My prompt: scroll the chat up to your last prompt above what is on screen, so each
+ *  click goes one prompt further back; the bubble flashes so you spot it. */
+function jumpToPrompt(el: HTMLElement | null) {
+  if (!el) return;
+  const top = el.getBoundingClientRect().top;
+  const mine = [...el.querySelectorAll<HTMLElement>(".msg.user:not(.queued) .bubble")];
+  const target = [...mine].reverse().find((b) => b.getBoundingClientRect().top - top < -4) ?? mine[mine.length - 1];
+  if (!target) return;
+  el.scrollTo({ top: el.scrollTop + target.getBoundingClientRect().top - top - 12, behavior: "smooth" });
+  target.classList.remove("flash");
+  void target.offsetWidth;  // restart the flash on a second click
+  target.classList.add("flash");
 }
 
 /** How full its context is: tokens used of the model's window, from its session log's last reply. */
@@ -1338,6 +1355,7 @@ function SettingsView({ menuBg, setMenuBg, onDetailsMode, onBackgrounds, navHidd
         <div className="settings-card">
           <h2>🎨 Look</h2>
           <div className="set-row"><span>Chat text size</span><span className="muted">⌘ + bigger · ⌘ − smaller · ⌘ 0 reset</span></div>
+          <PromptColorRow />
         </div>
         <MenuItemsCard hidden={navHidden} setHidden={setNavHidden} />
         <UsageBarCard />
@@ -1348,6 +1366,24 @@ function SettingsView({ menuBg, setMenuBg, onDetailsMode, onBackgrounds, navHidd
         <PetCard />
         <FleetSettingsCards onDetailsMode={onDetailsMode} />
       </div>
+    </div>
+  );
+}
+
+// hivey: ⚙ Settings → Look → Your prompts: the colour of what you typed in a chat
+function PromptColorRow() {
+  const [c, setC] = useState(loadPromptColor);
+  const pick = (v: string) => { setC(v); savePromptColor(v); };
+  return (
+    <div className="set-row">
+      <span>Your prompts' colour</span>
+      <span className="prompt-colors">
+        {PROMPT_COLORS.map(([name, hex]) => (
+          <button key={hex} title={name} className={c.toLowerCase() === hex ? "on" : ""} style={{ background: hex }} onClick={() => pick(hex)} />
+        ))}
+        <input type="color" title="Any colour" value={c || "#22c55e"} onChange={(e) => pick(e.target.value)} />
+        <button className={`off ${c ? "" : "on"}`} title="The theme's own look, no colour" onClick={() => pick("")}>Off</button>
+      </span>
     </div>
   );
 }

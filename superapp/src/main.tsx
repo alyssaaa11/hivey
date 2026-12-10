@@ -4,6 +4,11 @@ import App, { MenuWindowApp } from "./App";
 import { FavBarApp } from "./FavBar";
 import "./styles.css";
 import { api } from "./lib/api";
+import { applyPromptColor, PROMPT_COLOR_KEY } from "./lib/promptColor";
+
+// hivey: your prompts in the colour picked in Settings, in every window
+applyPromptColor();
+window.addEventListener("storage", (e) => { if (e.key === PROMPT_COLOR_KEY) applyPromptColor(); });
 
 // Blocked loads (CSP) end up in ~/Library/Logs/superapp/ui.log.
 document.addEventListener("securitypolicyviolation", (e) => {
