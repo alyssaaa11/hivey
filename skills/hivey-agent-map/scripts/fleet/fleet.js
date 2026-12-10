@@ -847,7 +847,7 @@ function renderRoom() {
   const pick = here.find(a => a.id === roomPick);
   // ⭐ Favorites: a copy of each starred agent's card (its top session) in a row above the walls
   const favs = groups.filter(g => isFav(g[0]));
-  const favRow = favs.length ? `<div class="favs"><div class="fhead"><span class="wico">⭐</span><span class="wname">Favorites</span><span class="wcnt">${favs.length}</span>${EMBED ? '<button class="favout" data-favout title="Move Favorites into a bar of its own, above every window">⧉ Pop out</button>' : ''}</div>
+  const favRow = favs.length ? `<div class="favs"><div class="fhead"><span class="wico">⭐</span><span class="wname">Favorites</span><span class="wcnt">${favs.length}</span></div>${EMBED ? '<button class="favout" data-favout title="Move Favorites into a floating bar of its own, above every window">⧉</button>' : ''}
       <div class="frow">${favs.map(g => tasksMode ? taskTile(taskOf.get(g[0].id)) : roomTile(g[0])).join('')}</div></div>` : '';
   const room = $('#room');
   room.innerHTML = `<div class="rtabs">${sessPicker()}${tasksMode ? taskTabs(allTasks) : ROOM_TABS.map(([k, label, tip]) =>
