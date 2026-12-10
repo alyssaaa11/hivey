@@ -45,7 +45,10 @@ export function FavBarApp({ tasks = false }: { tasks?: boolean }) {
   };
   return (
     <div className={`favbar${tasks ? " tasks" : ""}`}>
-      <div className="favbar-head" title={tasks ? "What your ⭐ favorite agents are on: star or unstar them on their cards in Agents or Tasks" : "Your ⭐ favorite agents: star or unstar them on their cards in Agents"}>{tasks ? "📋" : "⭐"}</div>
+      <div className="favbar-head" title={tasks ? "What your ⭐ favorite agents are on: star or unstar them on their cards in Agents or Tasks" : "Your ⭐ favorite agents: star or unstar them on their cards in Agents"}>
+        <svg className="favbar-logo" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="9" fill="#9befc8" /><path d="M10 9h7v9h6V9h7v23h-7V22h-6v10h-7z" fill="#122319" /></svg>
+        <span>{tasks ? "📋" : "⭐"}</span>
+      </div>
       <div className="favbar-row">
         {!cards && !err && <span className="muted small">reading your favorites…</span>}
         {err && !cards && <span className="muted small">{err}</span>}

@@ -593,7 +593,7 @@ body.resizing-chat iframe { pointer-events: none; }
    28px is the window's transparent title bar, where you move it. */
 .favbar { height: 100vh; box-sizing: border-box; padding: 28px 10px 10px; display: flex; gap: 10px; align-items: stretch;
   background: radial-gradient(120% 140% at 0% 0%, rgba(245,184,61,.10), transparent 60%), #0c0f17; }
-.favbar-head { flex: none; display: grid; place-items: center; width: 34px; font-size: 20px; border-radius: 12px;
+.favbar-head { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 40px; font-size: 17px; border-radius: 12px;
   background: rgba(245,184,61,.12); border: 1px solid rgba(245,184,61,.35); }
 .favbar-row { flex: 1; display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; align-items: stretch; scrollbar-width: thin; }
 .favbar-row > .muted { align-self: center; }
@@ -629,3 +629,6 @@ body.resizing-chat iframe { pointer-events: none; }
 .usage-track i { display: block; height: 100%; border-radius: 3px; background: rgb(var(--uc)); box-shadow: 0 0 8px rgba(var(--uc) / .6); transition: width .4s; }
 .usage-tx { white-space: nowrap; }
 .usage-tx em { font-style: normal; opacity: .75; }
+
+/* hivey: the hivey logo at the head of the Favorites and Tasks bars, as in the menu */
+.favbar-logo { width: 26px; height: 26px; border-radius: 7px; box-shadow: 0 0 10px rgba(155,239,200,.35); }
