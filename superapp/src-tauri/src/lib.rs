@@ -993,7 +993,10 @@ fn favs_pos_file() -> PathBuf {
 #[tauri::command]
 fn favorites_window(app: AppHandle, open: bool) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("favs") {
-        if !open {
+        if open {
+            let _ = w.show();
+            let _ = w.set_focus();
+        } else {
             w.close().map_err(|e| e.to_string())?;
         }
         return Ok(());

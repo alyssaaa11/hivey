@@ -1681,7 +1681,9 @@ export default function App() {
       if (d && typeof d.hivey === "string" && d.hivey.startsWith("open-")) api.uiLog(`fleet asks: ${d.hivey} ${d.pane ?? d.id ?? d.chat ?? ""}`);
       // hivey: ⧉ Pop out on the fleet's Favorites row: the ⭐ Favorites bar in its own window
       if (d && d.hivey === "favs-out") {
+        // open it now, even when Settings already says on (a window that failed or was lost reopens)
         setFavsOut(true);
+        api.favoritesWindow(true).then(() => api.uiLog("favorites bar: opened"), (err) => api.uiLog(`favorites window: ${err}`));
         return;
       }
       // A link or dashboard the page wants in a new tab: your default browser (http/https only)
@@ -1979,7 +1981,7 @@ export default function App() {
   // hivey: the ⭐ Favorites bar window: open or closed as Settings says; its clicks open the agent here
   useEffect(() => {
     localStorage.setItem(FAVS_OUT_KEY, favsOut ? "1" : "");
-    api.favoritesWindow(favsOut).catch((e) => api.uiLog(`favorites window: ${e}`));
+    api.favoritesWindow(favsOut).then(() => api.uiLog(`favorites bar: ${favsOut ? "on" : "off"}`), (e) => api.uiLog(`favorites window: ${e}`));
   }, [favsOut]);
   useEffect(() => {
     const raise = () => api.raiseMain().catch((err) => api.uiLog(`raise app: ${err}`));

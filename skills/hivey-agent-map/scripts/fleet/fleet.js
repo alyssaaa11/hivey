@@ -956,7 +956,11 @@ function renderRoom() {
     b.addEventListener('click', e => { e.stopPropagation(); const a = agents.find(x => x.id === b.dataset.new); if (a) newSession(a, b); });
   });
   // ⧉ Pop out on the Favorites row: the hivey app opens its ⭐ Favorites bar window
-  room.querySelector('[data-favout]')?.addEventListener('click', e => { e.stopPropagation(); window.parent.postMessage({ hivey: 'favs-out' }, '*'); });
+  room.querySelectorAll('[data-favout]').forEach(b => {
+    b.addEventListener('pointerdown', e => e.stopPropagation());  // not a drag of the room
+    b.addEventListener('dblclick', e => e.stopPropagation());
+    b.addEventListener('click', e => { e.stopPropagation(); window.parent.postMessage({ hivey: 'favs-out' }, '*'); });
+  });
   room.querySelectorAll('[data-fav]').forEach(b => {
     b.addEventListener('pointerdown', e => e.stopPropagation());  // not a card drag
     b.addEventListener('dblclick', e => e.stopPropagation());
