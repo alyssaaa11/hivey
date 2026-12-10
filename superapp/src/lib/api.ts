@@ -123,6 +123,8 @@ export const api = {
   menuWindow: (open: boolean) => invoke<void>("menu_window", { open }),
   /** hivey: opens or closes the ⭐ Favorites bar in its own window. */
   favoritesWindow: (open: boolean, tasks = false) => invoke<void>("favorites_window", { open, tasks }),
+  /** Claude Code's plan usage, as its status line last cached it (null: no status line cache yet) */
+  claudeUsage: () => invoke<ClaudeUsage | null>("claude_usage"),
   /** hivey: the starred agent names and the fleet's agents (slim), for the Favorites bar. */
   fleetFavorites: () => invoke<{ favorites: string[] | null; agents: FavAgent[] }>("fleet_favorites"),
   raiseMain: () => invoke<void>("raise_main"),
@@ -189,3 +191,7 @@ export interface FleetSettings {
   remove_background: string;
   custom_backgrounds: { id: string; name: string; url: string }[];
 }
+
+/** hivey: a Claude Code plan window: % used and when it resets (unix seconds) */
+export interface UsageWindow { used_percentage?: number; resets_at?: number }
+export interface ClaudeUsage { rate_limits?: { five_hour?: UsageWindow; seven_day?: UsageWindow } | null; at?: number | null }

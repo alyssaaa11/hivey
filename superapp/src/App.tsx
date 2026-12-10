@@ -3,6 +3,8 @@ import DOMPurify from "dompurify";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow, PhysicalPosition } from "@tauri-apps/api/window";
 import { applyEvent, applyLines, userMessage, type Chat } from "./lib/claude";
+import { UsageBar } from "./UsageBar";
+import { loadUsageBar, USAGE_BAR_KEY } from "./lib/usage";
 import { api, initHome, onClaude, onUpdate, type AppInfo, type FleetSettings, type Swarm, type UpdateCheck } from "./lib/api";
 import { findMedia } from "./lib/media";
 import { Conversation } from "./render/MessageView";
@@ -1338,6 +1340,7 @@ function SettingsView({ menuBg, setMenuBg, onDetailsMode, onBackgrounds, navHidd
           <div className="set-row"><span>Chat text size</span><span className="muted">⌘ + bigger · ⌘ − smaller · ⌘ 0 reset</span></div>
         </div>
         <MenuItemsCard hidden={navHidden} setHidden={setNavHidden} />
+        <UsageBarCard />
         <FavoritesBarCard {...favs} />
         <ClaudeChatsCard />
         <ChatButtonsCard />
@@ -1345,6 +1348,26 @@ function SettingsView({ menuBg, setMenuBg, onDetailsMode, onBackgrounds, navHidd
         <PetCard />
         <FleetSettingsCards onDetailsMode={onDetailsMode} />
       </div>
+    </div>
+  );
+}
+
+// hivey: ⚙ Settings → Claude Code usage (the bar at the top of the menu)
+function UsageBarCard() {
+  const [on, setOn] = useState(loadUsageBar);
+  const set = (v: boolean) => {
+    setOn(v);
+    localStorage.setItem(USAGE_BAR_KEY, v ? "1" : "0");
+    window.dispatchEvent(new Event("hivey-usage-bar"));  // this window's menu (the popped-out one hears "storage")
+  };
+  return (
+    <div className="settings-card">
+      <h2>📊 Claude Code usage</h2>
+      <p className="muted small">How much of your Claude plan is left, at the top of the menu: the 5-hour and weekly limits, green, yellow under 30% left, red under 10%. The numbers come from the Claude Code status line after each response (ai-quota's statusline-quota.sh), the same as /usage.</p>
+      <label className="set-row">
+        <span>Show the usage bar</span>
+        <input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} />
+      </label>
     </div>
   );
 }
@@ -1441,6 +1464,7 @@ function MenuBody({ data, act }: { data: MenuData; act: (a: MenuAction) => void 
   const [choosing, setChoosing] = useState(false); // the "new chat" picker: Claude Code or ChatGPT
   return (
     <>
+      <UsageBar />
       <div className="section">
         <div className="section-head">Chats
           <span className="head-pills">

@@ -1034,6 +1034,21 @@ fn favorites_window(app: AppHandle, open: bool, tasks: Option<bool>) -> Result<(
 
 /// What the Favorites bar shows: the starred agent names (fleet settings) and the fleet's agents, slimmed
 /// to what a card needs (no screen text). Read through curl: the app's pages may not fetch 127.0.0.1.
+/// hivey: Claude Code's plan usage for the menu's usage bar: the `rate_limits` (5-hour and 7-day windows)
+/// that the Claude Code status line (ai-quota's statusline-quota.sh) caches after each response, and when.
+#[tauri::command]
+fn claude_usage() -> Value {
+    let path = home_dir().join(".cache/ai-quota/claude.json");
+    let Ok(text) = std::fs::read_to_string(&path) else { return Value::Null };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else { return Value::Null };
+    let at = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs());
+    serde_json::json!({ "rate_limits": v["rate_limits"], "at": at })
+}
+
 #[tauri::command]
 async fn fleet_favorites() -> Result<Value, String> {
     let base = fleet_url().await?;
@@ -1288,6 +1303,7 @@ pub fn run() {
             details_window,
             favorites_window,
             fleet_favorites,
+            claude_usage,
             fleet_settings,
             agent_terminal,
             adopt_outside,

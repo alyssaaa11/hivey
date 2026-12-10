@@ -618,3 +618,14 @@ body.resizing-chat iframe { pointer-events: none; }
 .favcard:hover .favcard-acts { display: flex; }
 .favcard-acts button { padding: 0 3px; font-size: 11px; line-height: 16px; border-radius: 5px; background: rgba(12,15,23,.85); }
 @media (prefers-reduced-motion: reduce) { .favcard.working .favcard-st b { animation: none; } }
+
+/* hivey: Claude Code usage bar at the top of the menu */
+.usage-bar { display: flex; flex-direction: column; gap: 5px; margin: 0 8px 12px; padding: 8px 10px; border-radius: 10px; background: rgba(5,8,16,.45); border: 1px solid rgba(255,255,255,.08); }
+.usage-row { display: grid; grid-template-columns: 36px 1fr auto; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); --uc: 74 222 128; }
+.usage-row.yellow { --uc: 250 204 21; }
+.usage-row.red { --uc: 248 113 113; }
+.usage-lb { font-weight: 600; color: rgb(var(--uc)); }
+.usage-track { height: 6px; border-radius: 3px; background: rgba(255,255,255,.1); overflow: hidden; }
+.usage-track i { display: block; height: 100%; border-radius: 3px; background: rgb(var(--uc)); box-shadow: 0 0 8px rgba(var(--uc) / .6); transition: width .4s; }
+.usage-tx { white-space: nowrap; }
+.usage-tx em { font-style: normal; opacity: .75; }
