@@ -575,6 +575,8 @@ async fn fleet_settings(patch: Option<Value>) -> Result<Value, String> {
                 "add_background" => v["name"].as_str().is_some_and(plain) && v["ext"].as_str().is_some_and(plain)
                     && v["data"].as_str().is_some_and(|d| !d.is_empty() && d.len() <= 36 * 1024 * 1024),
                 "remove_background" => v.as_str().is_some_and(plain),
+                // the ⭐ Favorites bar's ★: the starred names left after one is unstarred
+                "favorites" => v.as_array().is_some_and(|a| a.len() <= 100 && a.iter().all(|x| x.as_str().is_some_and(plain))),
                 "term_profile" => v["agent"].as_str().is_some_and(plain) && v["profile"].as_str().is_some_and(|p| p.is_empty() || plain(p)),
                 _ => false,
             };

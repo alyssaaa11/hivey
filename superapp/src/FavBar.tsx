@@ -45,6 +45,14 @@ export function FavBarApp({ tasks = false }: { tasks?: boolean }) {
       (e) => setErr(String(e)),
     );
   }, []);
+  // ★ on a card: unstar it (the fleet page's star and Favorites row follow on their next poll)
+  const unstar = (name: string) => {
+    setCards((cs) => cs?.filter((x) => x.name !== name) ?? cs);
+    api.fleetFavorites()
+      .then((j) => api.fleetSettings({ favorites: (j.favorites ?? []).filter((n) => n !== name) }))
+      .then((r) => { if (r?.error) throw new Error(r.error); })
+      .catch((e) => { api.uiLog(`favorites bar: could not unstar ${name}: ${e}`); load(); });
+  };
   useEffect(() => {
     load();
     const t = setInterval(load, 5000);
@@ -81,6 +89,7 @@ export function FavBarApp({ tasks = false }: { tasks?: boolean }) {
                 <span className="favcard-nm">{task ? task.title : c.name}{!task && c.sessions > 1 && <i> ×{c.sessions}</i>}</span>
                 <span className="favcard-st"><b />{task ? task.label : c.top ? (c.top.stopped ? "Stopped" : c.top.hibernated ? "Hibernated" : TONE_LABEL[t]) : "Not running"}</span>
               </span>
+              <button className="favcard-star" title="Remove from Favorites" onClick={(e) => { e.stopPropagation(); unstar(c.name); }}>★</button>
               <span className="favcard-acts" onClick={(e) => e.stopPropagation()}>
                 <button title="Open its rich chat in the app" onClick={() => open(c, "chat")}>💬</button>
                 {!c.top?.superapp && <button title="Open its terminal" onClick={() => open(c, "terminal")}>🖥️</button>}

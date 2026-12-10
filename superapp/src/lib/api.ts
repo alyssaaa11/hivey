@@ -169,6 +169,8 @@ export function onClaude(
 
 /** The fleet page's ⚙ settings (kept by the fleet server, shared by every browser and the app). */
 export interface FleetSettings {
+  /** hivey: the starred agents and sessions (⭐ Favorites), by name. */
+  favorites?: string[];
   /** Where ⓘ Details opens: "overlay" over the page, "docked" beside it, "chat" beside the agent's chat. */
   details_mode: string;
   every: string;
