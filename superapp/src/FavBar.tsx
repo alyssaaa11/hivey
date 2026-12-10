@@ -3,6 +3,7 @@
 // opens it as ⚙ Settings → Favorites bar says (rich chat, terminal or its card).
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { emitTo } from "@tauri-apps/api/event";
+import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { api } from "./lib/api";
 import { favoriteCards, taskOf, tone, TONE_LABEL, type FavCard, type FavClick } from "./lib/favorites";
 
@@ -19,6 +20,20 @@ export interface FavOpen {
 
 /** tasks: the 📋 Tasks bar (index.html?favs=tasks): each favorite's current task instead of its state. */
 export function FavBarApp({ tasks = false }: { tasks?: boolean }) {
+  // ⇅ / ⇆ on its head: a row of cards (horizontal) or a column (vertical), kept per bar
+  const layoutKey = `superapp.favLayout.${tasks ? "tasks" : "agents"}`;
+  const [vert, setVert] = useState(() => localStorage.getItem(layoutKey) === "vertical");
+  const flip = async () => {
+    const v = !vert;
+    setVert(v);
+    localStorage.setItem(layoutKey, v ? "vertical" : "horizontal");
+    try {  // reshape the window: the old width becomes the column's height, and back
+      const w = getCurrentWindow(), f = await w.scaleFactor(), sz = (await w.innerSize()).toLogical(f);
+      await w.setSize(v ? new LogicalSize(tasks ? 310 : 250, Math.max(320, Math.min(900, sz.width))) : new LogicalSize(Math.max(420, Math.min(1600, sz.height + 200)), 104));
+    } catch (e) {
+      api.uiLog(`favorites bar: could not resize: ${e}`);
+    }
+  };
   const [cards, setCards] = useState<FavCard[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const load = useCallback(() => {
@@ -44,10 +59,11 @@ export function FavBarApp({ tasks = false }: { tasks?: boolean }) {
     emitTo("main", "favs-open", msg).catch((e) => api.uiLog(`favorites bar: ${e}`));
   };
   return (
-    <div className={`favbar${tasks ? " tasks" : ""}`}>
+    <div className={`favbar${tasks ? " tasks" : ""}${vert ? " vert" : ""}`}>
       <div className="favbar-head" title={tasks ? "What your ⭐ favorite agents are on: star or unstar them on their cards in Agents or Tasks" : "Your ⭐ favorite agents: star or unstar them on their cards in Agents"}>
         <svg className="favbar-logo" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="9" fill="#9befc8" /><path d="M10 9h7v9h6V9h7v23h-7V22h-6v10h-7z" fill="#122319" /></svg>
         <span>{tasks ? "📋" : "⭐"}</span>
+        <button className="favbar-flip" onClick={flip} title={vert ? "Lay the cards out in a row (horizontal)" : "Stack the cards in a column (vertical)"}>{vert ? "⇆" : "⇅"}</button>
       </div>
       <div className="favbar-row">
         {!cards && !err && <span className="muted small">reading your favorites…</span>}

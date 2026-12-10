@@ -632,3 +632,10 @@ body.resizing-chat iframe { pointer-events: none; }
 
 /* hivey: the hivey logo at the head of the Favorites and Tasks bars, as in the menu */
 .favbar-logo { width: 26px; height: 26px; border-radius: 7px; box-shadow: 0 0 10px rgba(155,239,200,.35); }
+/* hivey: ⇅ / ⇆ flips a Favorites or Tasks bar between a row and a column */
+.favbar-flip { padding: 0; width: 24px; height: 20px; font-size: 13px; line-height: 1; border-radius: 6px; color: #fde68a; background: rgba(5,8,16,.5); border: 1px solid rgba(245,184,61,.35); cursor: pointer; }
+.favbar-flip:hover { background: rgba(245,184,61,.25); }
+.favbar.vert { flex-direction: column; }
+.favbar.vert .favbar-head { flex-direction: row; width: auto; height: 38px; gap: 10px; }
+.favbar.vert .favbar-row { flex-direction: column; overflow-x: hidden; overflow-y: auto; }
+.favbar.vert .favcard { min-width: 0; max-width: none; min-height: 52px; }

@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Main window: core events only; all process access goes through our own commands",
   "windows": ["main", "menu", "favs", "favtasks"],
-  "permissions": ["core:default", "core:window:allow-start-dragging", "core:window:allow-set-position", "core:window:allow-set-focus", "core:window:allow-show", "core:window:allow-unminimize"]
+  "permissions": ["core:default", "core:window:allow-start-dragging", "core:window:allow-set-position", "core:window:allow-set-size", "core:window:allow-set-focus", "core:window:allow-show", "core:window:allow-unminimize"]
 }
