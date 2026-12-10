@@ -537,16 +537,19 @@ function roomTile(a, sub = false, pin = '') {
   const t = tone(a);
   const label = sub ? (a.name.split(' · ').slice(1).join(' · ') || a.name) : a.name;
   return `<button class="tile ${t}${sub ? ' sub' : ''}${roomPick === a.id ? ' picked' : ''}"${pin} data-pick="${esc(a.id)}" title="${esc(a.name)}: ${esc(a.summary?.bubble || '')}">
-    ${a.auto && !sub ? `<span class="autobadge" title="Auto Mode: ${esc(autoLeft(a))} left">🤖</span>` : sub ? '' : schedBadge(a)}${sub ? '' : newBtn(a) + favBtn(a)}<span class="ic">${esc(a.emoji)}</span><span class="nm">${esc(label)}</span>
+    ${a.auto && !sub ? `<span class="autobadge" title="Auto Mode: ${esc(autoLeft(a))} left">🤖</span>` : sub ? '' : schedBadge(a)}${sub ? favBtn(a) : newBtn(a) + favBtn(a)}<span class="ic">${esc(a.emoji)}</span><span class="nm">${esc(label)}</span>
     <span class="sl"><i></i>${sub ? '' : toneLabel(a)}</span></button>`;
 }
-// ⭐ on a card: star the agent (all its sessions) and a copy of its card shows in the Favorites row above
-// the walls; click the star again (on either copy) and it leaves that row
-const isFav = a => (ui.favs || []).includes(baseName(a));
+// ⭐ on a card: star that session ("x-content", or "x-content · session 2" on its row under the stack) and a
+// copy of its card shows in the Favorites row above the walls; click the star again (on either copy) and it
+// leaves that row. An older star by the agent's name alone still covers its sessions while none is called
+// exactly that (its first session closed).
+const isFav = a => { const f = ui.favs || [], b = baseName(a);
+  return f.includes(a.name) || (b !== a.name && f.includes(b) && !agents.some(x => x.name === b)); };
 const favBtn = a => `<span class="favb${isFav(a) ? ' on' : ''}" role="button" data-fav="${esc(a.id)}" title="${isFav(a) ? 'Remove from Favorites' : 'Add to Favorites: a copy stays in the row above the walls'}">${isFav(a) ? '★' : '☆'}</span>`;
 function toggleFav(a) {
-  const k = baseName(a), f = ui.favs || [];
-  ui.favs = f.includes(k) ? f.filter(x => x !== k) : [...f, k];
+  const f = ui.favs || [], b = baseName(a);
+  ui.favs = f.includes(a.name) ? f.filter(x => x !== a.name) : isFav(a) ? f.filter(x => x !== b) : [...f, a.name];
   saveFavs(); renderRoom();
 }
 // ＋ on a card: start one more session of that agent, fresh, in a new tab of its space (not for hivey app
@@ -851,10 +854,10 @@ function renderRoom() {
   groups.forEach(g => ((chosen(g) ? chosen(g) === 'left' : spotOf(g) ? spotOf(g).w === 'left' : coding(g)) ? left : right).push(g));
   const nOf = list => list.reduce((n, g) => n + g.length, 0);
   const pick = here.find(a => a.id === roomPick);
-  // ⭐ Favorites: a copy of each starred agent's card (its top session) in a row above the walls
-  const favs = groups.filter(g => isFav(g[0]));
+  // ⭐ Favorites: a copy of each starred session's card in a row above the walls (a swarm: its coordinator's)
+  const favs = groups.flatMap(g => isSwarm(g) ? [g[0]] : g).filter(isFav);
   const favRow = favs.length ? `<div class="favs"><div class="fhead"><span class="wico">⭐</span><span class="wname">Favorites</span><span class="wcnt">${favs.length}</span></div>${EMBED ? `<button class="favout" data-favout title="${tasksMode ? 'Show what your favorites are on in a floating Tasks bar of its own, above every window' : 'Move Favorites into a floating bar of its own, above every window'}">⧉</button>` : ''}
-      <div class="frow">${favs.map(g => tasksMode ? taskTile(taskOf.get(g[0].id)) : roomTile(g[0])).join('')}</div></div>` : '';
+      <div class="frow">${favs.map(a => tasksMode ? taskTile(taskOf.get(a.id)) : roomTile(a)).join('')}</div></div>` : '';
   const room = $('#room');
   room.innerHTML = `<div class="rtabs">${sessPicker()}${tasksMode ? taskTabs(allTasks) : ROOM_TABS.map(([k, label, tip]) =>
       `<button data-rtab="${k}" class="${ui.roomTab === k ? 'on' : ''}" data-tip="${esc(tip)}">${label} <b>${counts[k]}</b></button>`).join('')}

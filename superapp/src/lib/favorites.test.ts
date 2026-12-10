@@ -20,6 +20,23 @@ describe("favoriteCards", () => {
     ]);
     expect(tone(cards[1].top!)).toBe("needs");
   });
+
+  it("gives a starred session its own card, apart from its agent's other sessions", () => {
+    const agents = [
+      a({ id: "1", name: "x-content", status: "idle", pane: "p1" }),
+      a({ id: "2", name: "x-content · session 2", status: "working", pane: "p2" }),
+    ];
+    const cards = favoriteCards(["x-content", "x-content · session 2"], agents);
+    expect(cards.map((c) => [c.name, c.top?.id, c.sessions])).toEqual([
+      ["x-content", "1", 1],
+      ["x-content · session 2", "2", 1],
+    ]);
+  });
+
+  it("names a session the way the fleet does when the agent is in two hivey sessions", () => {
+    const agents = [a({ id: "1", name: "ceo", pane: "p1" }), a({ id: "2", name: "ceo", hv_session: "jose", pane: "p2" })];
+    expect(favoriteCards(["ceo · jose"], agents)[0].top?.id).toBe("2");
+  });
 });
 
 describe("chatAsk", () => {

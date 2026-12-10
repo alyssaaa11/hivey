@@ -38,10 +38,24 @@ export interface FavCard {
   sessions: number;
 }
 
-/** One card per starred agent, in the order you starred them; its liveliest session first, as the fleet sorts. */
+/** The names the fleet page shows (fleet.js renderAll): the same agent in more than one hivey session gets
+ * its named session's name added ("ceo · jose" next to the default session's "ceo"). */
+export function fleetNamed(agents: FavAgent[]): FavAgent[] {
+  const named = (a: FavAgent) => !!a.hv_session && a.hv_session !== "default";
+  const sessionsOf = new Map<string, Set<string>>();
+  agents.forEach((a) => sessionsOf.set(baseName(a), new Set([...(sessionsOf.get(baseName(a)) ?? []), a.hv_session || "default"])));
+  return agents.map((a) => (named(a) && sessionsOf.get(baseName(a))!.size > 1 ? { ...a, name: `${a.name} · ${a.hv_session}` } : a));
+}
+
+/** One card per starred session, in the order you starred them (fleet.js isFav). A star is a session's full
+ * name ("x-content · session 2"); an older star by the agent's name alone, while no session is called exactly
+ * that, covers its sessions as one card, its liveliest session first, as the fleet sorts. */
 export function favoriteCards(favorites: string[], agents: FavAgent[]): FavCard[] {
+  const all = fleetNamed(agents);
   return favorites.map((name) => {
-    const mine = agents
+    const exact = all.find((a) => a.name === name);
+    if (exact) return { name, top: exact, sessions: 1 };
+    const mine = all
       .filter((a) => a.role !== "member" && baseName(a) === name)
       .sort((x, y) => ORDER[tone(x)] - ORDER[tone(y)] || x.name.localeCompare(y.name));
     return { name, top: mine[0] ?? null, sessions: mine.length };
