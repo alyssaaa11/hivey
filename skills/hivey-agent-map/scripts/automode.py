@@ -147,10 +147,13 @@ def trust(folder: Path) -> None:
     except (OSError, ValueError):
         return
     projects = data.setdefault("projects", {})
-    key = str(folder)
-    if projects.get(key, {}).get("hasTrustDialogAccepted"):
+    # --add-dir resolves symlinks (an agent's wiki often links to ~/.agentknowledgehub/<slug>), and Claude Code
+    # asks about the real path, so trust both spellings.
+    keys = {str(folder), os.path.realpath(str(folder))}
+    if all(projects.get(k, {}).get("hasTrustDialogAccepted") for k in keys):
         return
-    projects.setdefault(key, {})["hasTrustDialogAccepted"] = True
+    for k in keys:
+        projects.setdefault(k, {})["hasTrustDialogAccepted"] = True
     tmp = f.with_name(".claude.json.hivey-auto.tmp")
     tmp.write_text(json.dumps(data, indent=2))
     os.replace(tmp, f)
@@ -205,7 +208,9 @@ def start(desk_id: str, hours: float, goal: str = "") -> tuple[bool, str]:
           "hours": hours, "goal": goal.strip()[:2000], "started": now(), "ends": now() + hours * 3600,
           "status": "running", "workers": [], "sheet": "", "sup_pane": "", "sup_tab": ""}
     (sup / "CLAUDE.md").write_text(brief(st))
-    trust(sup)
+    for f in (sup, folder, wiki):  # every folder the supervisor opens, so it never stops at a trust question
+        if f:
+            trust(Path(f))
     made = hv_json("tab", "create", "--workspace", d["workspace"], "--cwd", str(sup), "--label", "🤖 autopilot",
                    "--no-focus", sock=sock)
     sup_pane = (made.get("root_pane") or {}).get("pane_id")
@@ -332,6 +337,7 @@ def worker(sid: str, name: str, task: str, model: str, cloud: bool) -> tuple[boo
         "publish, post, deploy, delete outside this folder or message anyone: say so and stop instead.\n"
         "End your final answer with what you did, how you checked it, and `DONE: <3 words>` on its own line.\n")
     trust(folder)
+    trust(Path(st["folder"]))
     made = hv_json("pane", "split", st["sup_pane"], "--direction", "right", sock=st["sock"])
     pane = (made.get("pane") or made.get("new_pane") or {}).get("pane_id") or made.get("pane_id")
     if not pane:
