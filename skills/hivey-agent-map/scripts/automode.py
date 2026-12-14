@@ -40,7 +40,11 @@ HOURS = (1, 2, 4, 10)
 POLL = 10           # seconds between the watcher's looks
 CHECK_IN = 25 * 60  # a check-in for the supervisor after this long without an event
 WRAP_WAIT = 30 * 60  # how long the wrap-up may take before the tab is closed anyway
-ACTIVE = ("running", "wrapping")
+ACTIVE = ("running", "wrapping", "pausing", "paused")
+QUOTA_FILE = HOME / ".cache/ai-quota/claude.json"  # written by the Claude Code statusline (ai-quota skill)
+PAUSE_AT = 95        # % of the 5-hour or weekly plan limit: pause the run and write a report first
+PAUSE_WAIT = 20 * 60  # how long the supervisor gets to pause everyone and write the report
+QUOTA_EVERY = 60     # seconds between looks at the usage file
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 
 
@@ -209,6 +213,65 @@ def hide_wiki(folder: str, wiki: str) -> str:
     return f"{rel} hidden from git ({len(tracked)} tracked files skip-worktree)"
 
 
+def quota() -> dict | None:
+    """The plan usage Claude Code last reported (any session of this account): the fuller of the 5-hour and the
+    weekly window, as {"used": %, "window": "5-hour"|"weekly", "resets_at": ts}. None when unknown or stale."""
+    try:
+        if now() - QUOTA_FILE.stat().st_mtime > 15 * 60:
+            return None
+        rl = json.loads(QUOTA_FILE.read_text()).get("rate_limits") or {}
+    except (OSError, ValueError):
+        return None
+    best = None
+    for key, label in (("five_hour", "5-hour"), ("seven_day", "weekly")):
+        w = rl.get(key) or {}
+        if w.get("resets_at") and w["resets_at"] <= now():  # written before that window reset: no longer true
+            continue
+        if isinstance(w.get("used_percentage"), (int, float)):
+            if not best or w["used_percentage"] > best["used"]:
+                best = {"used": w["used_percentage"], "window": label, "resets_at": w.get("resets_at") or 0}
+    return best
+
+
+def hibernate_setting(space: str) -> str:
+    """The space's own `hibernate after` setting, as `hivey agent-settings --hibernate` takes it."""
+    out = subprocess.run([hivey_bin(), "agent-settings", space], capture_output=True, text=True, timeout=15).stdout
+    m = re.search(r"hibernate after:\s*(.+)", out)
+    if not m or "(default)" in m[1]:
+        return "default"
+    v = m[1].strip()
+    if v.startswith("off"):
+        return "off"
+    n = re.match(r"(\d+)\s*(hour|day)", v)
+    return f"{n[1]}{'h' if n[2] == 'hour' else 'd'}" if n else "default"
+
+
+def keep_awake(st: dict) -> None:
+    """hivey stops agents idle for a while (hibernate, 2 h by default). During Auto Mode the agent waits on its
+    supervisor and a paused run waits hours for the limit to reset, so switch it off for the agent's space and
+    remember the old setting for done() to put back."""
+    try:
+        old = hibernate_setting(st["slug"])
+        subprocess.run([hivey_bin(), "agent-settings", st["slug"], "--hibernate", "off"],
+                       capture_output=True, timeout=15)
+        update(st["id"], hibernate_was=old)
+        act(st, "hivey", "hibernate", f"off for this run (was {old})")
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def wake(st: dict) -> None:
+    """Resume any of the run's panes hivey hibernated anyway (the agent, local workers, the supervisor)."""
+    out = subprocess.run([hivey_bin(), "hibernate"], capture_output=True, text=True, timeout=15).stdout
+    asleep = {line.split()[0] for line in out.splitlines() if re.match(r"\s+w\w*:p\w+\s", line)}
+    panes = [st["pane"], st.get("sup_pane", "")] + [w["pane"] for w in st.get("workers", []) if w.get("kind") == "local"]
+    for pane in panes:
+        if pane and pane in asleep:
+            hv("hibernate", "wake", pane, sock=st.get("sock"), timeout=30)
+            act(st, "watcher", "wake", pane)
+            time.sleep(10)
+
+
 def pane_status(pane: str, sock: str | None) -> str:
     got = hv_json("pane", "get", pane, sock=sock).get("pane") or {}
     return got.get("agent_status") or ("gone" if not got else "unknown")
@@ -366,6 +429,7 @@ def start(desk_id: str, hours: float = 0, goal: str = "", until: str = "") -> tu
     st["sup_pane"], st["sup_tab"] = sup_pane, (made.get("tab") or {}).get("tab_id", "")
     save(st)
     act(st, "user", "start", f"{hours:g} h until {iso(st['ends'])}; goal: {st['goal'] or '(supervisor proposes)'}")
+    keep_awake(st)
     hidden = hide_wiki(folder, wiki)
     if hidden:
         act(st, "hivey", "wiki-git", hidden)
@@ -400,10 +464,31 @@ def stop(sid: str, reason: str = "user") -> tuple[bool, str]:
 EARLY_OK = 15 * 60  # the supervisor may close on its own only this close to the end
 
 
+def paused(sid: str) -> tuple[bool, str]:
+    """The supervisor: everyone is paused and the pause report is written."""
+    st = load(sid)
+    if not st or st.get("status") not in ("pausing", "paused"):
+        return False, "this run is not pausing"
+    update(sid, status="paused")
+    when = dt.datetime.fromtimestamp(st.get("resume_at") or now())
+    return True, f"paused; the watcher resumes the run after the limit resets ({when:%a %H:%M}). End your turn now."
+
+
+def resume(sid: str) -> tuple[bool, str]:
+    """Resume a paused run now (the user, or the watcher once the limit has reset)."""
+    st = load(sid)
+    if not st or st.get("status") not in ("pausing", "paused"):
+        return False, "this run is not paused"
+    update(sid, status="running", resume_at=0, resumed=now())
+    with (STATE_DIR / f"{sid}.inbox").open("a") as f:
+        f.write(json.dumps({"resume": True}) + "\n")
+    return True, "resuming: the watcher wakes the panes and tells the supervisor"
+
+
 def extend(sid: str, until: str = "", hours: float = 0) -> tuple[bool, str]:
     """Change a running run's end time; the watcher tells the supervisor."""
     st = load(sid)
-    if not st or st.get("status") != "running":
+    if not st or st.get("status") not in ACTIVE:
         return False, "Auto Mode is not running"
     ends = parse_until(until) if until else (now() + hours * 3600 if hours else None)
     if not ends or not now() + 300 <= ends <= now() + 24 * 3600:
@@ -430,6 +515,9 @@ def done(sid: str, goal_reached: bool = False, note: str = "", blocked: str = ""
                        f"only when every task left needs the user: auto done {sid} --blocked \"<why>\"")
     if blocked:
         note = (note + " · " if note else "") + "closed early: " + blocked
+    if st.get("hibernate_was"):
+        subprocess.run([hivey_bin(), "agent-settings", st["slug"], "--hibernate", st["hibernate_was"]],
+                       capture_output=True, timeout=15)
     st = update(sid, status="finished", finished=now(), goal_reached=goal_reached, note=note[:500]) or st
     notify(f"🤖 {st['name']}: Auto Mode finished", ("Goal reached. " if goal_reached else "") + (note or "See its report."))
     return True, "finished"
@@ -704,10 +792,21 @@ WRAP_UP = ("Do the wrap-up in your CLAUDE.md (report, wiki, MEMORY.md, task list
            "then run: hivey agent-map auto done {sid}")
 
 
+PAUSE = ("[auto] USAGE {used}% of the {window} plan limit: PAUSE NOW, before it runs out (it resets {at}). "
+         "1) Tell the agent and each local worker to stop at a safe point, commit their work on its branch and update "
+         "their Status, then wait (auto say). 2) Write reports/<date>-<HHMM>-pause.md: what is done (with evidence), "
+         "what was in progress, and the exact next steps to continue. 3) Update MEMORY.md and the task list. "
+         "4) Run: hivey agent-map auto paused {sid}  — then end your turn. The watcher resumes the run when the "
+         "limit resets. Be brief: little usage is left.")
+RESUMED = ("[auto] RESUMED: the usage limit has reset. Read your newest pause report in reports/ and MEMORY.md, "
+           "`auto log {sid}` and `auto read` the agent, then hand out the next tasks and keep going until TIME UP.")
+
+
 def watch(sid: str) -> int:
     seen: dict[str, str] = {}
     events: list[str] = []
     last_event = last_cloud = now()
+    last_quota = 0.0
     inbox = STATE_DIR / f"{sid}.inbox"
     while True:
         st = load(sid)
@@ -729,10 +828,19 @@ def watch(sid: str) -> int:
                     events.append(f"[auto] The user changed the end time: Auto Mode now ends at "
                                   f"{dt.datetime.fromtimestamp(msg['ends']):%H:%M} (TIME UP comes then). "
                                   "Plan the work to fit and keep everyone busy until then.")
+                if msg.get("resume"):
+                    wake(st)
+                    events.append(RESUMED.format(sid=sid))
+                if reason and st["status"] in ("pausing", "paused"):  # no usage left for a wrap-up: close now
+                    act(st, "watcher", "done", f"stopped ({reason}) while paused")
+                    done(sid, note=f"stopped ({reason}) while paused for the usage limit; see the pause report")
+                    break
                 if reason and st["status"] == "running":
                     st = update(sid, status="wrapping", wrap_since=now()) or st
                     events.append(f"[auto] STOPPED ({reason}): Auto Mode ends now. " + WRAP_UP.format(sid=sid))
             inbox.unlink(missing_ok=True)
+            if (load(sid) or {}).get("status") == "finished":
+                break
         panes = [("the agent", "agent", st["pane"])] + [
             (f"worker {w['name']}", w["name"], w["pane"]) for w in st.get("workers", []) if w.get("kind") == "local"]
         for label, who, pane in panes:
@@ -752,6 +860,34 @@ def watch(sid: str) -> int:
             last_cloud = now()
             for msg in cloud_news(sid):
                 events.append(msg)
+        if now() - last_quota > QUOTA_EVERY:
+            last_quota = now()
+            q = quota()
+            if st["status"] == "running" and q and q["used"] >= PAUSE_AT and now() < st["ends"] - EARLY_OK:
+                st = update(sid, status="pausing", pause_since=now(), resume_at=q["resets_at"],
+                            pause_window=q["window"]) or st
+                act(st, "watcher", "pause", f"{q['window']} usage {q['used']}%; resets "
+                    f"{dt.datetime.fromtimestamp(q['resets_at']):%a %H:%M}")
+                events.append(PAUSE.format(sid=sid, used=q["used"], window=q["window"],
+                                           at=f"{dt.datetime.fromtimestamp(q['resets_at']):%a %H:%M}"))
+            elif st["status"] == "paused" and now() >= st.get("resume_at", 0) + 60 and now() < st["ends"]:
+                if not q or q["used"] < PAUSE_AT:  # the window really reset
+                    st = update(sid, status="running", resume_at=0, resumed=now()) or st
+                    act(st, "watcher", "resume", f"usage now {q['used'] if q else '?'}%")
+                    wake(st)
+                    events.append(RESUMED.format(sid=sid))
+        if st["status"] == "pausing" and now() - st.get("pause_since", now()) > PAUSE_WAIT:
+            st = update(sid, status="paused") or st
+            act(st, "watcher", "paused", "the supervisor did not confirm in time; paused anyway")
+        if st["status"] in ("pausing", "paused") and now() >= st["ends"]:
+            act(st, "watcher", "done", "time is up while paused")
+            done(sid, note=f"time ran out while paused for the {st.get('pause_window', '')} usage limit; "
+                           "see the pause report in reports/")
+            break
+        if st["status"] == "paused":  # nothing to tell a paused supervisor (it has no usage left)
+            events.clear()
+            time.sleep(POLL)
+            continue
         if st["status"] == "running" and now() >= st["ends"]:
             st = update(sid, status="wrapping", wrap_since=now()) or st
             events.append("[auto] TIME UP: Auto Mode ends now. " + WRAP_UP.format(sid=sid))
@@ -809,6 +945,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--until", default="", help="end at this time instead (07:00, or an ISO date-time)")
     s = sub.add_parser("extend", help="change a running run's end time (the supervisor is told)")
     s.add_argument("id"); s.add_argument("--until", default=""); s.add_argument("--hours", type=float, default=0)
+    s = sub.add_parser("paused", help="the supervisor: everyone is paused and the pause report is written")
+    s.add_argument("id")
+    s = sub.add_parser("resume", help="resume a run paused for the usage limit now")
+    s.add_argument("id")
     s = sub.add_parser("log", help="the run's action log: every command and event, with times")
     s.add_argument("id"); s.add_argument("--lines", type=int, default=60)
     s = sub.add_parser("stop", help="end Auto Mode now (its supervisor wraps up first)")
@@ -857,6 +997,8 @@ def main(argv: list[str] | None = None) -> int:
     ok, msg = {
         "start": lambda: start(a.desk, a.hours, a.goal, a.until),
         "extend": lambda: extend(a.id, a.until, a.hours),
+        "paused": lambda: paused(a.id),
+        "resume": lambda: resume(a.id),
         "stop": lambda: stop(a.id, a.reason),
         "done": lambda: done(a.id, a.goal, a.note, a.blocked, force=False),
         "fresh": lambda: fresh(a.id),
@@ -868,7 +1010,7 @@ def main(argv: list[str] | None = None) -> int:
         "remote": lambda: remote(a.id),
     }[a.cmd]()
     if a.cmd != "start":  # start logs itself once the run exists
-        who = "user" if a.cmd in ("stop", "extend") else "supervisor"
+        who = "user" if a.cmd in ("stop", "extend", "resume") else "supervisor"
         what = {"say": lambda: f"to {a.who}: {a.text}", "key": lambda: f"{a.key} to {a.who}",
                 "read": lambda: a.who, "worker": lambda: f"{a.name} ({a.model}{', cloud' if a.cloud else ''}): {a.task}",
                 "set": lambda: " ".join(x for x in (a.sheet and f"sheet {a.sheet}", a.goal and f"goal: {a.goal}") if x),
