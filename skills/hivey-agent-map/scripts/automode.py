@@ -45,6 +45,7 @@ QUOTA_FILE = HOME / ".cache/ai-quota/claude.json"  # written by the Claude Code 
 PAUSE_AT = 95        # % of the 5-hour or weekly plan limit: pause the run and write a report first
 PAUSE_WAIT = 20 * 60  # how long the supervisor gets to pause everyone and write the report
 QUOTA_EVERY = 60     # seconds between looks at the usage file
+HIVEY_EVERY = 60 * 60  # how often the hivey agent is asked to check a run's progress
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 
 
@@ -272,6 +273,33 @@ def wake(st: dict) -> None:
             time.sleep(10)
 
 
+def tell_hivey(st: dict, text: str) -> None:
+    """A message to the hivey agent (the machine's always-on agent), which checks Auto Mode runs for the user.
+    Delivered when it is idle; from the agent's own swarm when it has one, so the inbox shows whose run it is."""
+    body = f"[auto {st['name']}] {text}"
+    for extra in (["--from", f"{st['slug']}/master"], []):
+        try:
+            p = subprocess.run([hivey_bin(), "msg", "send", "hivey/master", *extra, body],
+                               capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            return
+        if p.returncode == 0:
+            act(st, "hivey", "tell-hivey", text)
+            return
+
+
+def check_request(st: dict, why: str) -> str:
+    left = max(0, int((st["ends"] - now()) / 60))
+    return (f"{why} Run {st['id']}, status {st['status']}, {left} min left (ends "
+            f"{dt.datetime.fromtimestamp(st['ends']):%H:%M}). Check its progress: `hivey agent-map auto log {st['id']} "
+            f"--lines 40`, `hivey agent-map auto status --json`, read the agent ({st['pane']}) and supervisor "
+            f"({st.get('sup_pane', '')}) panes. Fix stalls: a message sitting unsent in an input box (press Enter), a "
+            "trust or permission prompt (the safe yes, never 'No, exit'), an agent idle while its supervisor waits "
+            "(tell the supervisor with `hivey pane send-text <sup> \"[from hivey] …\"` + Enter), the watcher process "
+            f"gone (`ps -eo pid,command | grep 'automode.py watch {st['id']}'`). Don't give the agents work or answer "
+            "gates for the user. Tell the user only what needs them.")
+
+
 def pane_status(pane: str, sock: str | None) -> str:
     got = hv_json("pane", "get", pane, sock=sock).get("pane") or {}
     return got.get("agent_status") or ("gone" if not got else "unknown")
@@ -430,6 +458,8 @@ def start(desk_id: str, hours: float = 0, goal: str = "", until: str = "") -> tu
     save(st)
     act(st, "user", "start", f"{hours:g} h until {iso(st['ends'])}; goal: {st['goal'] or '(supervisor proposes)'}")
     keep_awake(st)
+    tell_hivey(st, check_request(st, f"Auto Mode started (goal: {st['goal'][:300] or 'the supervisor proposes one'})."
+                                     " I'll ask you to check it every hour until it finishes."))
     hidden = hide_wiki(folder, wiki)
     if hidden:
         act(st, "hivey", "wiki-git", hidden)
@@ -519,6 +549,8 @@ def done(sid: str, goal_reached: bool = False, note: str = "", blocked: str = ""
         subprocess.run([hivey_bin(), "agent-settings", st["slug"], "--hibernate", st["hibernate_was"]],
                        capture_output=True, timeout=15)
     st = update(sid, status="finished", finished=now(), goal_reached=goal_reached, note=note[:500]) or st
+    tell_hivey(st, f"Auto Mode finished{' (goal reached)' if goal_reached else ''}: {note[:300] or 'see its report'}. "
+                   f"Reports: {st.get('sup_folder', '')}/reports/. Tell the user the outcome and what needs them.")
     notify(f"🤖 {st['name']}: Auto Mode finished", ("Goal reached. " if goal_reached else "") + (note or "See its report."))
     return True, "finished"
 
@@ -807,6 +839,7 @@ def watch(sid: str) -> int:
     events: list[str] = []
     last_event = last_cloud = now()
     last_quota = 0.0
+    last_hivey = now()
     inbox = STATE_DIR / f"{sid}.inbox"
     while True:
         st = load(sid)
@@ -830,6 +863,8 @@ def watch(sid: str) -> int:
                                   "Plan the work to fit and keep everyone busy until then.")
                 if msg.get("resume"):
                     wake(st)
+                    tell_hivey(st, check_request(st, "Resumed by hand."))
+                    last_hivey = now()
                     events.append(RESUMED.format(sid=sid))
                 if reason and st["status"] in ("pausing", "paused"):  # no usage left for a wrap-up: close now
                     act(st, "watcher", "done", f"stopped ({reason}) while paused")
@@ -868,12 +903,17 @@ def watch(sid: str) -> int:
                             pause_window=q["window"]) or st
                 act(st, "watcher", "pause", f"{q['window']} usage {q['used']}%; resets "
                     f"{dt.datetime.fromtimestamp(q['resets_at']):%a %H:%M}")
+                tell_hivey(st, f"Paused at {q['used']}% of the {q['window']} limit; resumes after "
+                               f"{dt.datetime.fromtimestamp(q['resets_at']):%a %H:%M}. Check in 25 min that the pause "
+                               f"report is in {st['sup_folder']}/reports/ and the status is paused.")
                 events.append(PAUSE.format(sid=sid, used=q["used"], window=q["window"],
                                            at=f"{dt.datetime.fromtimestamp(q['resets_at']):%a %H:%M}"))
             elif st["status"] == "paused" and now() >= st.get("resume_at", 0) + 60 and now() < st["ends"]:
                 if not q or q["used"] < PAUSE_AT:  # the window really reset
                     st = update(sid, status="running", resume_at=0, resumed=now()) or st
                     act(st, "watcher", "resume", f"usage now {q['used'] if q else '?'}%")
+                    tell_hivey(st, check_request(st, "Resumed after the usage limit reset."))
+                    last_hivey = now()
                     wake(st)
                     events.append(RESUMED.format(sid=sid))
         if st["status"] == "pausing" and now() - st.get("pause_since", now()) > PAUSE_WAIT:
@@ -884,6 +924,9 @@ def watch(sid: str) -> int:
             done(sid, note=f"time ran out while paused for the {st.get('pause_window', '')} usage limit; "
                            "see the pause report in reports/")
             break
+        if now() - last_hivey > HIVEY_EVERY and st["status"] in ("running", "wrapping"):
+            last_hivey = now()
+            tell_hivey(st, check_request(st, "Hourly progress check."))
         if st["status"] == "paused":  # nothing to tell a paused supervisor (it has no usage left)
             events.clear()
             time.sleep(POLL)

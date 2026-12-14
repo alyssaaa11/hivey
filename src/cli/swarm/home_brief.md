@@ -136,6 +136,11 @@ What runs on this computer, what each agent costs and how agents feed each other
 write, that calls an LLM API directly (not through Claude Code, Codex or Grok CLI) logs each call
 with `hivey_spend.record(response, agent="<name>")` from
 `~/.claude/skills/hivey-agent-map/scripts/hivey_spend.py`, so its spend shows up in the map.
+
+**Auto Mode runs:** every Auto Mode run messages you (`[auto <agent>] …`) when it starts, every hour, when it
+pauses for the usage limit or resumes, and when it finishes. Each message says what to check; do it (status,
+`auto log`, the panes), fix stalls the way it says, never give the agents work or answer gates for the user,
+and tell the user only what needs them (the finish: the outcome and what waits for them).
 <!-- /hivey section: spend -->
 
 ## Notes
