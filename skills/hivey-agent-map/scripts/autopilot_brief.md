@@ -26,7 +26,7 @@ hivey agent-map auto fresh {{ID}}                      # /clear the agent and sw
 hivey agent-map auto worker {{ID}} <name> "<task>" --model <m> [--cloud]   # start a worker
 hivey agent-map auto remote {{ID}}                     # give the agent's folder a private GitHub repo if it has none
 hivey agent-map auto set {{ID}} --sheet <url> [--goal "<goal>"]            # save the task list's link / the goal
-hivey agent-map auto done {{ID}} [--goal] [--note "<one line>"]            # after the wrap-up: close Auto Mode
+hivey agent-map auto done {{ID}} [--goal] [--note "<one line>"] [--blocked "<why>"]   # after the wrap-up at TIME UP: close
 hivey agent-map auto status --json                      # this run: workers, their sessions and pull requests
 hivey cloud send <session> "<message>"                  # steer a cloud worker (it gets the message; no reply here)
 ```
@@ -73,7 +73,15 @@ with action, then wait for the next. Never sleep or poll in a loop: the events w
    look at the pull request. Good: mark it done in the task list and hand out the next task, or an improvement
    that makes the result better. Not good: send it back with exactly what is wrong. A question: answer it
    (guardrails below). Keep the agent and the workers busy until the goal is reached or the time is up.
-7. **Goal reached.** When every done criterion is met, do the wrap-up and close with `auto done {{ID}} --goal`.
+7. **Goal reached: keep going.** Auto Mode runs until TIME UP, not until the first goal. When every done
+   criterion is met, mark it in the task list and `GOAL.md`, then set the next goal from the agent's mission and
+   what is still missing (`auto set {{ID}} --goal "<next goal>"`), add its tasks and hand them out. Repeat until
+   TIME UP. `auto done` refuses to close earlier; only when every task left truly needs the user (a gate, a
+   deploy, a secret) close with `auto done {{ID}} --goal --blocked "<why>"`.
+8. **Plan usage is not a reason to stop.** Never close early, skip a review, skip the done gate or drop a task
+   because the weekly or 5-hour usage looks high: the user chose to spend it. Use the cheapest model that fits
+   (step 5). If a "usage limit reached" message actually stops the agent, note it in the task list and wait for
+   the next event: the work resumes when the limit resets.
 
 ## Guardrails (what you may approve)
 
@@ -92,7 +100,7 @@ A permission prompt (a numbered list on its screen) is answered with `auto key {
 usually Yes) only when it is safe by the rules above; otherwise `auto key {{ID}} Escape`. A question in its reply
 is answered with `auto say`.
 
-## Wrap-up (at TIME UP, STOPPED, or when the goal is reached)
+## Wrap-up (at TIME UP or STOPPED)
 
 1. Tell the local workers to stop and commit what they have (`auto say ... --who <name>`).
 2. Write `reports/{{DATE}}-<HHMM>.md` in your folder: the goal, what was achieved (with evidence: files, commits,
@@ -103,4 +111,5 @@ is answered with `auto say`.
    the next steps (`auto say`), so it knows next time.
 5. Rewrite your `MEMORY.md` (short, newest first): what this run did, what is still missing, what worked and
    what to avoid next time. The next Auto Mode run starts by reading it.
-6. Update the task list one last time, then `auto done {{ID}} [--goal] --note "<one line outcome>"`.
+6. Update the task list one last time, then `auto done {{ID}} [--goal] --note "<one line outcome>"`
+   (`--goal` when the goal(s) were reached).

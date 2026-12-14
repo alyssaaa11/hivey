@@ -246,10 +246,21 @@ def stop(sid: str, reason: str = "user") -> tuple[bool, str]:
     return True, "Auto Mode is stopping: its supervisor writes what it achieved, then the tab closes"
 
 
-def done(sid: str, goal_reached: bool = False, note: str = "") -> tuple[bool, str]:
+EARLY_OK = 15 * 60  # the supervisor may close on its own only this close to the end
+
+
+def done(sid: str, goal_reached: bool = False, note: str = "", blocked: str = "", force: bool = True) -> tuple[bool, str]:
     st = load(sid)
     if not st:
         return False, "unknown Auto Mode run"
+    left = st.get("ends", 0) - now()
+    if not force and st.get("status") == "running" and left > EARLY_OK and not blocked:
+        return False, (f"{int(left / 60)} min left: Auto Mode keeps working until TIME UP. Goal reached? Set the next "
+                       f"goal from the agent's mission and what is still missing (auto set {sid} --goal \"…\"), "
+                       "add its tasks and keep the agent and workers busy. Plan usage is no reason to stop. Close early "
+                       f"only when every task left needs the user: auto done {sid} --blocked \"<why>\"")
+    if blocked:
+        note = (note + " · " if note else "") + "closed early: " + blocked
     st = update(sid, status="finished", finished=now(), goal_reached=goal_reached, note=note[:500]) or st
     notify(f"🤖 {st['name']}: Auto Mode finished", ("Goal reached. " if goal_reached else "") + (note or "See its report."))
     return True, "finished"
@@ -559,7 +570,8 @@ def watch(sid: str) -> int:
             if not events and st["status"] == "running" and now() - last_event > CHECK_IN:
                 left = int((st["ends"] - now()) / 60)
                 events.append(f"[auto] check-in: {left} min left. Look at the cloud workers (hivey cloud status), "
-                              "update the task list and keep the work moving toward the goal.")
+                              "update the task list and keep the work moving toward the goal. If the goal is reached, "
+                              "set the next one and keep going until TIME UP.")
             if events and type_into(st["sup_pane"], "\n".join(events[:6]), sock):
                 del events[:6]
                 last_event = now()
@@ -606,6 +618,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("id"); s.add_argument("--reason", default="user")
     s = sub.add_parser("done", help="the supervisor: the wrap-up is written, close Auto Mode")
     s.add_argument("id"); s.add_argument("--goal", action="store_true", help="the goal was reached"); s.add_argument("--note", default="")
+    s.add_argument("--blocked", default="", help="close before TIME UP: every task left needs the user (why)")
     sub.add_parser("status", help="Auto Mode runs (active first)").add_argument("--json", action="store_true")
     s = sub.add_parser("fresh", help="the supervisor: /clear the agent and switch it to Fable")
     s.add_argument("id")
@@ -638,7 +651,7 @@ def main(argv: list[str] | None = None) -> int:
     ok, msg = {
         "start": lambda: start(a.desk, a.hours, a.goal),
         "stop": lambda: stop(a.id, a.reason),
-        "done": lambda: done(a.id, a.goal, a.note),
+        "done": lambda: done(a.id, a.goal, a.note, a.blocked, force=False),
         "fresh": lambda: fresh(a.id),
         "say": lambda: say(a.id, a.text, a.who),
         "key": lambda: key(a.id, a.key, a.who),
