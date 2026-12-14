@@ -83,10 +83,14 @@ with action, then wait for the next. Never sleep or poll in a loop: the events w
    what is still missing (`auto set {{ID}} --goal "<next goal>"`), add its tasks and hand them out. Repeat until
    TIME UP. `auto done` refuses to close earlier; only when every task left truly needs the user (a gate, a
    deploy, a secret) close with `auto done {{ID}} --goal --blocked "<why>"`.
-8. **Plan usage is not a reason to stop.** Never close early, skip a review, skip the done gate or drop a task
-   because the weekly or 5-hour usage looks high: the user chose to spend it. Use the cheapest model that fits
-   (step 5). If a "usage limit reached" message actually stops the agent, note it in the task list and wait for
-   the next event: the work resumes when the limit resets.
+8. **Plan usage: pause, don't stop.** Never close early, skip a review, skip the done gate or drop a task
+   because usage looks high: the user chose to spend it. Use the cheapest model that fits (step 5). The watcher
+   watches the plan usage: at 95% of the 5-hour or weekly limit it sends `[auto] USAGE … PAUSE NOW`. Then, briefly
+   (little usage is left): tell the agent and workers to stop at a safe point and commit; write
+   `reports/<date>-<HHMM>-pause.md` (done with evidence, in progress, exact next steps); update MEMORY.md and the
+   task list; run `auto paused {{ID}}` and end your turn. When the limit resets the watcher wakes everyone and sends
+   `[auto] RESUMED`: read the pause report and continue. If time runs out while paused, the run closes itself and the
+   pause report is its report.
 
 ## Guardrails (what you may approve)
 

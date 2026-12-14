@@ -636,7 +636,7 @@ function autoLeft(a) {
 function autoBlock(a) {
   if (a.auto) {
     const w = a.auto.workers || [];
-    return `<div class="auto on"><div class="ah">🤖 Auto Mode · ${a.auto.status === 'wrapping' ? 'wrapping up' : autoLeft(a) + ' left'}
+    return `<div class="auto on"><div class="ah">🤖 Auto Mode · ${a.auto.status === 'wrapping' ? 'wrapping up' : a.auto.status === 'paused' ? 'paused for the usage limit' : a.auto.status === 'pausing' ? 'pausing (usage limit)' : autoLeft(a) + ' left'}
         <button data-auto-stop title="End Auto Mode now: its supervisor writes what it achieved first">⏹ Stop</button></div>
       ${a.auto.goal ? `<div class="ag">🎯 ${esc(a.auto.goal)}</div>` : '<div class="ag">🎯 the supervisor is setting the goal…</div>'}
       ${w.length ? `<div class="aw">${w.map(x => `${x.kind === 'cloud' ? '☁️' : '💻'} ${x.pr || x.url ? `<a href="${esc(x.pr || x.url)}" target="_blank" rel="noopener" title="${x.pr ? 'its pull request' : 'its cloud session'}">${esc(x.name)}</a>` : esc(x.name)} <span>${esc(x.model)}${x.pr ? ' · PR' : ''}</span>`).join(' · ')}</div>` : ''}

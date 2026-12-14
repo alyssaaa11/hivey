@@ -124,7 +124,7 @@ hivey agent-map schedule install [--at 06:30] [--model sonnet]   # | remove | st
   something, checks in after 25 quiet minutes and says TIME UP. It answers safe questions itself (files, tests,
   commits on branches, pull requests); publishing, deploying, merging to main, deleting, payments and messaging people
   wait for the user. When a goal is reached it sets the next one and keeps working: `auto done` refuses before the
-  last 15 minutes unless `--blocked "<why>"` (every task left needs the user), and plan usage is no reason to stop.
+  last 15 minutes unless `--blocked "<why>"` (every task left needs the user), and plan usage is no reason to stop. At 95% of the 5-hour or weekly limit (read from `~/.cache/ai-quota/claude.json`, which the Claude Code statusline writes) the watcher pauses the run: the supervisor stops the agent and workers at a safe point, writes `reports/<date>-<HHMM>-pause.md` and runs `auto paused <id>`; when the limit resets the watcher wakes everyone and sends `[auto] RESUMED`; time running out while paused closes the run with the pause report (`auto resume <id>` resumes by hand). hivey's idle shutdown (hibernate) is off for the agent's space during a run and restored after.
   `auto say` checks its message reached the agent (a message typed during `/clear` or `/model` used to be lost).
   Every command and event goes, with its time, into the run's action log (`auto log <id>`,
   `~/.hivey/auto/<agent>/runs/<id>.log`), which the supervisor reads to check progress. An agent's wiki that is a
