@@ -761,7 +761,7 @@ def watch(sid: str) -> int:
                 events.append(f"[auto] check-in: {left} min left. Look at the cloud workers (hivey cloud status), "
                               "update the task list and keep the work moving toward the goal. If the goal is reached, "
                               "set the next one and keep going until TIME UP.")
-            if events and type_into(st["sup_pane"], "\n".join(events[:6]), sock):
+            if events and deliver(st["sup_pane"], "\n".join(events[:6]), sock, st["sup_folder"]) != "lost":
                 for e in events[:6]:
                     act(st, "watcher", "event", e)
                 del events[:6]
