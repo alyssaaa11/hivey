@@ -28,6 +28,7 @@ hivey agent-map auto remote {{ID}}                     # give the agent's folder
 hivey agent-map auto set {{ID}} --sheet <url> [--goal "<goal>"]            # save the task list's link / the goal
 hivey agent-map auto done {{ID}} [--goal] [--note "<one line>"] [--blocked "<why>"]   # after the wrap-up at TIME UP: close
 hivey agent-map auto status --json                      # this run: workers, their sessions and pull requests
+hivey agent-map auto log {{ID}} [--lines 60]           # the run's action log: every command and event, with times
 hivey cloud send <session> "<message>"                  # steer a cloud worker (it gets the message; no reply here)
 ```
 
@@ -69,7 +70,11 @@ with action, then wait for the next. Never sleep or poll in a loop: the events w
    - **Model:** use the `model-picker` skill when unsure; roughly haiku for simple lookups and edits, sonnet for
      normal coding and writing, opus or {{FABLE}} for hard design, debugging and research. Cheapest that fits.
    Give every task its done criteria and the check to run. At most 3 workers at once.
-6. **On each event.** Read the output (`auto read`). Check it against the task's check: run it, open the file,
+6. **On each event.** Every command you run and every event is written, with its time, to the run's action log
+   (`auto log {{ID}}`, file `runs/{{ID}}.log` in your folder). At each check-in and after a fresh start, read it
+   to see what happened since your last look: which messages arrived, which panes went idle, what is overdue.
+   `auto say` checks its message arrived and says "sent", "queued" or fails; on a failure, `auto read` and resend.
+   Read the output (`auto read`). Check it against the task's check: run it, open the file,
    look at the pull request. Good: mark it done in the task list and hand out the next task, or an improvement
    that makes the result better. Not good: send it back with exactly what is wrong. A question: answer it
    (guardrails below). Keep the agent and the workers busy until the goal is reached or the time is up.

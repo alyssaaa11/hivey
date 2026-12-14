@@ -159,6 +159,56 @@ def trust(folder: Path) -> None:
     os.replace(tmp, f)
 
 
+def log_path(st: dict) -> Path:
+    return Path(st["sup_folder"]) / "runs" / f"{st['id']}.log"
+
+
+def act(sid_or_st, who: str, action: str, detail: str = "") -> None:
+    """One line in the run's action log (`auto log <id>`): every command and every watcher event, with its time,
+    so the supervisor (and the user) can see what happened and when."""
+    st = sid_or_st if isinstance(sid_or_st, dict) else load(sid_or_st)
+    if not st or not st.get("sup_folder"):
+        return
+    f = log_path(st)
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        line = " ".join(str(detail).split())[:400]
+        with f.open("a") as fh:
+            fh.write(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}  {who:<10} {action:<14} {line}\n")
+    except OSError:
+        pass
+
+
+def hide_wiki(folder: str, wiki: str) -> str:
+    """An agent's wiki is often a symlink to ~/.agentknowledgehub/<slug>; git then shows the tracked wiki files as
+    deleted and a careless `git add -A` would commit that. Hide it from git on this machine only (no commit):
+    the link goes in .git/info/exclude and the tracked files under it are marked skip-worktree."""
+    if not wiki or not os.path.islink(wiki):
+        return ""
+    top = git(folder, "rev-parse", "--show-toplevel")
+    if top.returncode != 0:
+        return ""
+    top = top.stdout.strip()
+    try:
+        rel = os.path.relpath(wiki, top)
+    except ValueError:
+        return ""
+    if rel.startswith(".."):
+        return ""
+    exclude = Path(top) / ".git/info/exclude"
+    try:
+        have = exclude.read_text() if exclude.is_file() else ""
+        if f"/{rel}\n" not in have:
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            exclude.write_text(have + ("" if have.endswith("\n") or not have else "\n") + f"/{rel}\n")
+    except OSError:
+        return ""
+    tracked = [t for t in git(top, "ls-files", "-z", "--", f"{rel}/").stdout.split("\0") if t]
+    for i in range(0, len(tracked), 200):
+        git(top, "update-index", "--skip-worktree", "--", *tracked[i:i + 200])
+    return f"{rel} hidden from git ({len(tracked)} tracked files skip-worktree)"
+
+
 def pane_status(pane: str, sock: str | None) -> str:
     got = hv_json("pane", "get", pane, sock=sock).get("pane") or {}
     return got.get("agent_status") or ("gone" if not got else "unknown")
@@ -172,13 +222,103 @@ def type_into(pane: str, text: str, sock: str | None) -> bool:
     return hv("pane", "send-keys", pane, "Enter", sock=sock).returncode == 0
 
 
+def _squash(t: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", t.lower())
+
+
+def transcript_has(folder: str, head: str, since: float) -> bool:
+    """Did Claude Code, started in `folder`, record a user message starting like `head` since `since`? Its transcript
+    (~/.claude/projects/<folder with every non-alphanumeric char as ->/*.jsonl) is the proof a message arrived: the
+    screen shows only the last few dozen lines, so a sent message is often no longer on it."""
+    d = HOME / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(folder))
+    if not head or not d.is_dir():
+        return False
+    for f in d.glob("*.jsonl"):
+        try:
+            if f.stat().st_mtime < since - 2:
+                continue
+            with f.open("rb") as fh:
+                fh.seek(max(0, f.stat().st_size - 400_000))
+                tail = fh.read().decode("utf-8", "replace").splitlines()[1:]
+        except OSError:
+            continue
+        for line in tail:
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get("type") != "user":
+                continue
+            c = (e.get("message") or {}).get("content")
+            c = c if isinstance(c, str) else " ".join(x.get("text", "") for x in c or [] if isinstance(x, dict))
+            if head in _squash(c):
+                return True
+    return False
+
+
+def input_box(screen: str) -> str:
+    """The text in Claude Code's input box: after the last prompt mark, up to the box's bottom rule."""
+    if "\u276f" not in screen:
+        return ""
+    return screen.split("\u276f")[-1].split("\u2500" * 10)[0]
+
+
+def deliver(pane: str, text: str, sock: str | None, folder: str = "") -> str:
+    """Type a message and make sure it arrived. A message typed while Claude Code is busy with /clear or /model is
+    lost, and one whose Enter was swallowed sits unsent in the input box. Proof of arrival is the session's
+    transcript. Returns "sent", "queued", "unconfirmed" (busy, no proof yet) or "lost". Retypes at most once, and
+    only when the agent is idle with an empty input box, so a message is never sent twice."""
+    head = _squash(text)[:40]
+    retyped = entered = False
+    t0 = now()
+    if not type_into(pane, text, sock):
+        return "lost"
+    while True:
+        for _ in range(5):
+            time.sleep(2)
+            if folder and transcript_has(folder, head, t0):
+                return "sent"
+            screen = hv("pane", "read", pane, "--source", "recent", "--lines", "40", sock=sock).stdout
+            if "queued" in screen.lower():
+                return "queued"
+            if not entered and head and head[:20] in _squash(input_box(screen)):
+                entered = True  # typed but not sent: press Enter once more
+                hv("pane", "send-keys", pane, "Enter", sock=sock)
+        status = pane_status(pane, sock)
+        if not folder:
+            return "sent" if status == "working" else "unconfirmed"
+        if status in ("working", "blocked"):
+            return "unconfirmed"
+        screen = hv("pane", "read", pane, "--source", "recent", "--lines", "40", sock=sock).stdout
+        if retyped or _squash(input_box(screen)):
+            return "lost"
+        retyped = True  # idle, empty box, nothing in the transcript: it was lost; type it once more
+        t0 = now()
+        if not type_into(pane, text, sock):
+            return "lost"
+
+
 def notify(title: str, body: str) -> None:
     hv("notification", "show", "--title", title, "--body", body[:240])
 
 
 # ---------------------------------------------------------------- start / stop
 
-def start(desk_id: str, hours: float, goal: str = "") -> tuple[bool, str]:
+def parse_until(until: str) -> float | None:
+    """"07:00" (the next 07:00 from now) or an ISO time, as a timestamp."""
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", until.strip())
+    if m:
+        t = dt.datetime.now().replace(hour=int(m[1]), minute=int(m[2]), second=0, microsecond=0)
+        if t.timestamp() <= now():
+            t += dt.timedelta(days=1)
+        return t.timestamp()
+    try:
+        return dt.datetime.fromisoformat(until.strip()).timestamp()
+    except ValueError:
+        return None
+
+
+def start(desk_id: str, hours: float = 0, goal: str = "", until: str = "") -> tuple[bool, str]:
     d = desk(desk_id)
     if not d:
         return False, "unknown agent (refresh the fleet page)"
@@ -186,8 +326,15 @@ def start(desk_id: str, hours: float, goal: str = "") -> tuple[bool, str]:
         return False, "Auto Mode needs an agent running in hivey (start its session first)"
     if d.get("cli_id") != "claude":
         return False, "Auto Mode works with Claude Code agents"
-    if hours not in HOURS:
-        return False, f"hours: one of {', '.join(map(str, HOURS))}"
+    ends = parse_until(until) if until else None
+    if until and not ends:
+        return False, "--until: a time like 07:00 or an ISO date-time"
+    if ends:
+        hours = round((ends - now()) / 3600, 2)
+        if not 0.25 <= hours <= 24:
+            return False, "--until: between 15 minutes and 24 hours from now"
+    elif hours not in HOURS:
+        return False, f"hours: one of {', '.join(map(str, HOURS))} (or --until HH:MM)"
     if active_for(desk_id):
         return False, "it is already in Auto Mode"
     sock, pane = d.get("sock"), d["pane"]
@@ -205,7 +352,7 @@ def start(desk_id: str, hours: float, goal: str = "") -> tuple[bool, str]:
     wiki = (d.get("wiki") or {}).get("dir") or ""
     st = {"id": sid, "desk_id": desk_id, "name": name, "slug": slug, "pane": pane, "sock": sock,
           "workspace": d.get("workspace"), "folder": folder, "wiki": wiki, "sup_folder": str(sup),
-          "hours": hours, "goal": goal.strip()[:2000], "started": now(), "ends": now() + hours * 3600,
+          "hours": hours, "goal": goal.strip()[:2000], "started": now(), "ends": ends or now() + hours * 3600,
           "status": "running", "workers": [], "sheet": "", "sup_pane": "", "sup_tab": ""}
     (sup / "CLAUDE.md").write_text(brief(st))
     for f in (sup, folder, wiki):  # every folder the supervisor opens, so it never stops at a trust question
@@ -218,6 +365,10 @@ def start(desk_id: str, hours: float, goal: str = "") -> tuple[bool, str]:
         return False, "could not open the autopilot tab"
     st["sup_pane"], st["sup_tab"] = sup_pane, (made.get("tab") or {}).get("tab_id", "")
     save(st)
+    act(st, "user", "start", f"{hours:g} h until {iso(st['ends'])}; goal: {st['goal'] or '(supervisor proposes)'}")
+    hidden = hide_wiki(folder, wiki)
+    if hidden:
+        act(st, "hivey", "wiki-git", hidden)
     cmd = (f"claude --model {FABLE} --dangerously-skip-permissions --add-dir {shlex.quote(folder)}"
            + (f" --add-dir {shlex.quote(wiki)}" if wiki else "")
            + f" -- {shlex.quote('Auto Mode is on for ' + name + '. Start with step 1 of your CLAUDE.md.')}")  # after --: --add-dir takes several
@@ -225,7 +376,7 @@ def start(desk_id: str, hours: float, goal: str = "") -> tuple[bool, str]:
     log = STATE_DIR / f"{sid}.log"
     subprocess.Popen([sys.executable, "-I", __file__, "watch", sid], stdin=subprocess.DEVNULL,
                      stdout=log.open("a"), stderr=subprocess.STDOUT, start_new_session=True)
-    return True, f"Auto Mode on for {hours:g} h: its supervisor is in the 🤖 autopilot tab of {name}'s space"
+    return True, f"Auto Mode on for {hours:g} h (until {dt.datetime.fromtimestamp(st['ends']):%H:%M}): its supervisor is in the 🤖 autopilot tab of {name}'s space"
 
 
 def update(sid: str, **fields) -> dict | None:
@@ -247,6 +398,24 @@ def stop(sid: str, reason: str = "user") -> tuple[bool, str]:
 
 
 EARLY_OK = 15 * 60  # the supervisor may close on its own only this close to the end
+
+
+def extend(sid: str, until: str = "", hours: float = 0) -> tuple[bool, str]:
+    """Change a running run's end time; the watcher tells the supervisor."""
+    st = load(sid)
+    if not st or st.get("status") != "running":
+        return False, "Auto Mode is not running"
+    ends = parse_until(until) if until else (now() + hours * 3600 if hours else None)
+    if not ends or not now() + 300 <= ends <= now() + 24 * 3600:
+        return False, "give --until HH:MM or --hours N (5 minutes to 24 hours from now)"
+    st = update(sid, ends=ends, hours=round((ends - st["started"]) / 3600, 2)) or st
+    try:  # the brief says the end time too: keep it right for the next fresh read
+        (Path(st["sup_folder"]) / "CLAUDE.md").write_text(brief(st))
+    except (OSError, KeyError):
+        pass
+    with (STATE_DIR / f"{sid}.inbox").open("a") as f:
+        f.write(json.dumps({"ends": ends}) + "\n")
+    return True, f"{st['name']}'s Auto Mode now ends at {dt.datetime.fromtimestamp(ends):%H:%M}"
 
 
 def done(sid: str, goal_reached: bool = False, note: str = "", blocked: str = "", force: bool = True) -> tuple[bool, str]:
@@ -279,7 +448,13 @@ def fresh(sid: str) -> tuple[bool, str]:
     type_into(st["pane"], "/clear", st["sock"])
     time.sleep(3)
     type_into(st["pane"], f"/model {FABLE}", st["sock"])
-    return True, "cleared and switched to Fable"
+    for _ in range(15):  # wait until /model is done, so the next `auto say` isn't lost
+        time.sleep(2)
+        if pane_status(st["pane"], st["sock"]) in ("idle", "done"):
+            break
+    time.sleep(3)
+    update(sid, fresh_at=now())
+    return True, "cleared and switched to Fable; it is ready for `auto say`"
 
 
 def target(st: dict, who: str) -> str | None:
@@ -294,7 +469,14 @@ def say(sid: str, text: str, who: str = "agent") -> tuple[bool, str]:
     pane = target(st, who) if st else None
     if not pane:
         return False, "unknown agent or worker"
-    return (True, "sent") if type_into(pane, text, st["sock"]) else (False, "could not type into it")
+    wait = st.get("fresh_at", 0) + 10 - now()
+    if who in ("", "agent") and wait > 0:
+        time.sleep(wait)
+    folder = st["folder"] if who in ("", "agent") else str(Path(st["sup_folder"]) / "workers" / who)
+    got = deliver(pane, text, st["sock"], folder)
+    if got == "lost":
+        return False, "the message did not arrive (not in its transcript, typed twice): `auto read` it, then say it again"
+    return True, got
 
 
 def key(sid: str, keyname: str, who: str = "agent") -> tuple[bool, str]:
@@ -533,14 +715,20 @@ def watch(sid: str) -> int:
             break
         sock = st["sock"]
         if pane_status(st["sup_pane"], sock) == "gone":  # the autopilot tab was closed by hand
+            act(st, "watcher", "done", "its autopilot tab was closed")
             done(sid, note="its autopilot tab was closed")
             break
         if inbox.is_file():  # stop requests (the fleet page's Stop, `auto stop`)
             for line in inbox.read_text().splitlines():
                 try:
-                    reason = json.loads(line).get("stop")
+                    msg = json.loads(line)
                 except ValueError:
                     continue
+                reason = msg.get("stop")
+                if msg.get("ends"):
+                    events.append(f"[auto] The user changed the end time: Auto Mode now ends at "
+                                  f"{dt.datetime.fromtimestamp(msg['ends']):%H:%M} (TIME UP comes then). "
+                                  "Plan the work to fit and keep everyone busy until then.")
                 if reason and st["status"] == "running":
                     st = update(sid, status="wrapping", wrap_since=now()) or st
                     events.append(f"[auto] STOPPED ({reason}): Auto Mode ends now. " + WRAP_UP.format(sid=sid))
@@ -552,6 +740,7 @@ def watch(sid: str) -> int:
             seen[pane] = cur
             if prev is None or cur == prev:
                 continue
+            act(st, "watcher", "pane", f"{label}: {prev} -> {cur}")
             read_cmd = f"hivey agent-map auto read {sid}" + ("" if who == "agent" else f" --who {who}")
             if cur == "blocked":
                 events.append(f"[auto] {label} is waiting for an answer. Read it: {read_cmd}")
@@ -573,9 +762,12 @@ def watch(sid: str) -> int:
                               "update the task list and keep the work moving toward the goal. If the goal is reached, "
                               "set the next one and keep going until TIME UP.")
             if events and type_into(st["sup_pane"], "\n".join(events[:6]), sock):
+                for e in events[:6]:
+                    act(st, "watcher", "event", e)
                 del events[:6]
                 last_event = now()
         if st["status"] == "wrapping" and now() - st.get("wrap_since", now()) > WRAP_WAIT:
+            act(st, "watcher", "done", "the wrap-up took too long; the tab was closed")
             done(sid, note="the wrap-up took too long; the tab was closed")
             break
         time.sleep(POLL)
@@ -613,7 +805,12 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="hivey agent-map auto", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("start", help="turn Auto Mode on for an agent (its fleet id, e.g. wG:p1)")
-    s.add_argument("desk"); s.add_argument("--hours", type=float, required=True); s.add_argument("--goal", default="")
+    s.add_argument("desk"); s.add_argument("--hours", type=float, default=0); s.add_argument("--goal", default="")
+    s.add_argument("--until", default="", help="end at this time instead (07:00, or an ISO date-time)")
+    s = sub.add_parser("extend", help="change a running run's end time (the supervisor is told)")
+    s.add_argument("id"); s.add_argument("--until", default=""); s.add_argument("--hours", type=float, default=0)
+    s = sub.add_parser("log", help="the run's action log: every command and event, with times")
+    s.add_argument("id"); s.add_argument("--lines", type=int, default=60)
     s = sub.add_parser("stop", help="end Auto Mode now (its supervisor wraps up first)")
     s.add_argument("id"); s.add_argument("--reason", default="user")
     s = sub.add_parser("done", help="the supervisor: the wrap-up is written, close Auto Mode")
@@ -640,6 +837,15 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "watch":
         return watch(a.id)
+    if a.cmd == "log":
+        st = load(a.id)
+        if not st:
+            print("unknown Auto Mode run")
+            return 1
+        f = log_path(st)
+        lines = f.read_text().splitlines() if f.is_file() else []
+        print("\n".join(lines[-a.lines:]) if lines else "(nothing logged yet)")
+        return 0
     if a.cmd == "status":
         runs = sorted(all_states(), key=lambda s: (s.get("status") not in ACTIVE, -s.get("started", 0)))
         if a.json:
@@ -649,7 +855,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{r['id']:40} {r['name']:22} {r['hours']:>4g} h  {left}  {r.get('goal', '')[:60]}")
         return 0
     ok, msg = {
-        "start": lambda: start(a.desk, a.hours, a.goal),
+        "start": lambda: start(a.desk, a.hours, a.goal, a.until),
+        "extend": lambda: extend(a.id, a.until, a.hours),
         "stop": lambda: stop(a.id, a.reason),
         "done": lambda: done(a.id, a.goal, a.note, a.blocked, force=False),
         "fresh": lambda: fresh(a.id),
@@ -660,6 +867,14 @@ def main(argv: list[str] | None = None) -> int:
         "set": lambda: set_fields(a.id, a.sheet, a.goal),
         "remote": lambda: remote(a.id),
     }[a.cmd]()
+    if a.cmd != "start":  # start logs itself once the run exists
+        who = "user" if a.cmd in ("stop", "extend") else "supervisor"
+        what = {"say": lambda: f"to {a.who}: {a.text}", "key": lambda: f"{a.key} to {a.who}",
+                "read": lambda: a.who, "worker": lambda: f"{a.name} ({a.model}{', cloud' if a.cloud else ''}): {a.task}",
+                "set": lambda: " ".join(x for x in (a.sheet and f"sheet {a.sheet}", a.goal and f"goal: {a.goal}") if x),
+                "done": lambda: f"goal={a.goal} {a.note} {a.blocked and 'blocked: ' + a.blocked}",
+                "stop": lambda: a.reason, "extend": lambda: a.until or f"{a.hours} h"}.get(a.cmd, lambda: "")()
+        act(a.id, who, a.cmd, f"{what} => {'ok' if ok else 'FAILED'}: {msg if a.cmd != 'read' else ''}")
     print(msg)
     return 0 if ok else 1
 

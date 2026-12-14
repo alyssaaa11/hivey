@@ -112,7 +112,8 @@ hivey agent-map schedule install [--at 06:30] [--model sonnet]   # | remove | st
 ```
 
 - **Auto Mode:** on the agent in the middle of the fleet room, 🤖 Auto Mode → 1, 2, 4 or 10 h and an optional goal
-  (or `hivey agent-map auto start <fleet id> --hours 2 --goal "…"`). It opens a 🤖 autopilot tab in the agent's space:
+  (or `hivey agent-map auto start <fleet id> --hours 2 --goal "…"`, or `--until 07:00` to end at a clock time;
+  `auto extend <id> --until HH:MM` moves a running run's end and tells its supervisor). It opens a 🤖 autopilot tab in the agent's space:
   Claude on Fable (your subscription) in its own folder `~/.hivey/auto/<agent>/`, briefed by `scripts/autopilot_brief.md`
   to supervise the agent until the time is up. It sets the goal (`GOAL.md`) and a task list (a Claude spreadsheet
   artifact, else `TASKS.md`), makes sure the agent's folder has a GitHub remote (`auto remote`: a new private repo,
@@ -122,7 +123,13 @@ hivey agent-map schedule install [--at 06:30] [--model sonnet]   # | remove | st
   `scripts/automode.py watch` types an `[auto]` event into it whenever the agent or a worker finishes a turn or asks
   something, checks in after 25 quiet minutes and says TIME UP. It answers safe questions itself (files, tests,
   commits on branches, pull requests); publishing, deploying, merging to main, deleting, payments and messaging people
-  wait for the user. When the goal is reached or the time is up it writes a report (`reports/`), a wiki page and
+  wait for the user. When a goal is reached it sets the next one and keeps working: `auto done` refuses before the
+  last 15 minutes unless `--blocked "<why>"` (every task left needs the user), and plan usage is no reason to stop.
+  `auto say` checks its message reached the agent (a message typed during `/clear` or `/model` used to be lost).
+  Every command and event goes, with its time, into the run's action log (`auto log <id>`,
+  `~/.hivey/auto/<agent>/runs/<id>.log`), which the supervisor reads to check progress. An agent's wiki that is a
+  symlink is hidden from git on start (`.git/info/exclude` + skip-worktree), so git doesn't show it as deleted (undo: `git ls-files -v | grep '^S'` lists them, `git update-index --no-skip-worktree <files>`; needed if a checkout or merge complains about them).
+  When the time is up it writes a report (`reports/`), a wiki page and
   `log.md` entry, the agent's Status line and its own `MEMORY.md` (read at the next start), then closes the tab. The
   card shows 🤖 with the time left, the goal, the workers and the task list; ⏹ Stop ends it after the wrap-up.
   Runs: `hivey agent-map auto status`; state in `~/.hivey/agent-map/auto/`.
