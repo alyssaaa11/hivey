@@ -234,6 +234,27 @@ It creates `$DIR/<name>-wiki/`, tailors it to the brief and patches the brief wi
 section. Answer its questions yourself from the plan. Then check that the template's Memory
 section and the patched section agree (keep one). Tell the user the vault path.
 
+**Agent Knowledge Hub:** if `~/.agentknowledgehub` exists, this machine keeps its agents' wikis
+there. Connect the new agent before launch, so its wiki is searchable, backed up and shared:
+
+```bash
+uvx --quiet --from git+https://github.com/jcsancho/agentknowledgehub agentknowledgehub install \
+    --agents-dir "$(dirname "$DIR")" --only <name> --yes
+```
+
+It moves `$DIR/<name>-wiki/` to `~/.agentknowledgehub/<name>` and leaves a link at the old path. It
+also writes `$DIR/.mcp.json`, the tool permissions in `$DIR/.claude/settings.json` and a hub section
+in `$DIR/CLAUDE.md`. Rerunning it changes nothing that is already done.
+
+- **Check:** the line for `<name>` says `.mcp.json: server added`, and `ls -la "$DIR/<name>-wiki"`
+  shows a link to `~/.agentknowledgehub/<name>`. If the line says skip, show the user its reason and
+  don't report the hub as set up.
+- **One Memory section:** keep the hub section and the wiki-rules pointer, and drop any line that says
+  the wiki is a plain folder.
+- **Codex, Grok and agy agents:** the install wires Claude Code only. Tell the user the wiki is in the
+  hub but the agent's own tool config isn't set up.
+- **Memory none:** skip this step.
+
 ## 8. Launch
 
 ```bash
