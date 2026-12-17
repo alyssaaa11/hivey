@@ -758,11 +758,18 @@ mod tests {
         );
         let success: crate::api::schema::SuccessResponse = serde_json::from_str(&response).unwrap();
         assert_eq!(success.result, crate::api::schema::ResponseResult::Ok {});
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while !path.exists() && std::time::Instant::now() < deadline {
+        // The shell creates the file (`>`) before printf writes to it, so wait for the content, not
+        // just the file: checking existence alone read "" on a busy CI runner.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut content = String::new();
+        while std::time::Instant::now() < deadline {
+            content = std::fs::read_to_string(&path).unwrap_or_default();
+            if content == "invoked" {
+                break;
+            }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "invoked");
+        assert_eq!(content, "invoked");
         let _ = std::fs::remove_file(path);
     }
 

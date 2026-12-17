@@ -575,7 +575,8 @@ fn hibernate(
 
 /// The `pkill -f` pattern for terminal windows that show only this pane of this session (`hivey agent attach
 /// <pane>`, as the fleet page's 🖥️ Terminal opens; named sessions add `--session <name>`). None when the pane
-/// id has characters a pattern would need to escape.
+/// id has characters a pattern would need to escape. Unix only, like `close_attach_windows`, its only caller.
+#[cfg(unix)]
 fn attach_pattern(session: Option<&str>, pane_id: &str) -> Option<String> {
     let plain = |t: &str| {
         !t.is_empty()
@@ -764,6 +765,7 @@ fn group_alive(_pgid: u32) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn attach_pattern_matches_only_this_pane_and_session() {
         assert_eq!(
