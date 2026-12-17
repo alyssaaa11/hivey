@@ -261,12 +261,54 @@ pub(crate) fn resolve(
         }
         vec![direct(swarm, name)?]
     } else {
-        vec![direct(home()?, address)?]
+        let swarm = home()?;
+        if swarm.agent(address).is_none() {
+            return Err(format!(
+                "swarm {:?} has no agent {address:?}; {}",
+                swarm.slug,
+                address_hint(address, swarm, sender, swarms)
+            ));
+        }
+        vec![direct(swarm, address)?]
     };
     if recipients.is_empty() {
         return Err(format!("{address:?} matches nobody"));
     }
     Ok(recipients)
+}
+
+/// What to say when a bare name isn't in the sender's swarm: the swarm or agent it most
+/// likely meant elsewhere, or who is here, so a lost message gets resent instead of dropped.
+fn address_hint(name: &str, home: &Swarm, sender: &Sender, swarms: &[Swarm]) -> String {
+    let elsewhere = swarms
+        .iter()
+        .filter(|swarm| swarm.slug != home.slug)
+        .find_map(|swarm| {
+            if swarm.slug == name {
+                swarm.master().map(|_| format!("{}/master", swarm.slug))
+            } else {
+                swarm
+                    .agent(name)
+                    .filter(|agent| agent.role.receives_messages())
+                    .map(|agent| format!("{}/{}", swarm.slug, agent.key))
+            }
+        });
+    match elsewhere {
+        Some(address) if sender.may_cross_swarms() => format!("did you mean {address}?"),
+        Some(address) => format!("ask your master to contact {address}"),
+        None => {
+            let here: Vec<&str> = home
+                .agents
+                .iter()
+                .filter(|agent| agent.role.receives_messages() && !sender.is(home, &agent.key))
+                .map(|agent| agent.key.as_str())
+                .collect();
+            format!(
+                "agents here: {} (hivey swarm directory lists every address)",
+                here.join(", ")
+            )
+        }
+    }
 }
 
 fn direct(swarm: &Swarm, name: &str) -> Result<Recipient, String> {
@@ -496,6 +538,32 @@ mod tests {
             .unwrap_err()
             .contains("script"));
         assert!(resolve("ghost", &sender, Some("ideas"), &swarms()).is_err());
+    }
+
+    #[test]
+    fn unknown_name_suggests_the_right_address() {
+        let master = agent("ideas", "coordinator", Role::Master);
+        // A bare swarm name: point at that swarm's master.
+        let err = resolve("tonight", &master, Some("ideas"), &swarms()).unwrap_err();
+        assert!(err.contains("has no agent \"tonight\""), "{err}");
+        assert!(err.contains("did you mean tonight/master?"), "{err}");
+        // An agent of another swarm: point at it there.
+        let err = resolve("backend", &master, Some("ideas"), &swarms()).unwrap_err();
+        assert!(err.contains("did you mean tonight/backend?"), "{err}");
+        // A worker can't cross swarms, so it is told to ask its master instead.
+        let worker = agent("ideas", "scout", Role::Worker);
+        let err = resolve("tonight", &worker, Some("ideas"), &swarms()).unwrap_err();
+        assert!(
+            err.contains("ask your master to contact tonight/master"),
+            "{err}"
+        );
+        // No match anywhere: list who is here and where every address is.
+        let err = resolve("ghost", &worker, Some("ideas"), &swarms()).unwrap_err();
+        assert!(
+            err.contains("agents here: coordinator, analyst, critic"),
+            "{err}"
+        );
+        assert!(err.contains("hivey swarm directory"), "{err}");
     }
 
     #[test]
