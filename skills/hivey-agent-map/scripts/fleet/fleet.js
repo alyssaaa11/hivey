@@ -1048,6 +1048,25 @@ function wireRoomStage(el) {
 }
 
 // ---------------------------------------------------------------- drawer
+// ⌘+ / ⌘- / ⌘0: the text size of ⓘ Details in the hivey app (its own window, beside a chat, over the page), with
+// the chat's steps, remembered. In a browser the keys keep zooming the whole page.
+const DETAILS_ZOOM_KEY = 'hv-fleet-details-zoom', DETAILS_ZOOMS = [0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.4, 1.6, 1.8, 2];
+let detailsZoom = 1;
+function setDetailsZoom(z) {
+  detailsZoom = DETAILS_ZOOMS.includes(z) ? z : 1;
+  document.documentElement.style.setProperty('--details-zoom', detailsZoom);
+}
+setDetailsZoom(Number(localStorage.getItem(DETAILS_ZOOM_KEY)));
+function detailsZoomKey(e) {  // true when the key was a text size key for an open Details panel
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || !(DETAILS_ONLY || EMBED) || !$('#drawer').classList.contains('open')) return false;
+  const d = { '=': 1, '+': 1, '-': -1, '_': -1, '0': 0 }[e.key];
+  if (d === undefined) return false;
+  e.preventDefault();
+  const i = DETAILS_ZOOMS.indexOf(detailsZoom) + d;
+  setDetailsZoom(d ? DETAILS_ZOOMS[Math.max(0, Math.min(DETAILS_ZOOMS.length - 1, i))] : 1);
+  localStorage.setItem(DETAILS_ZOOM_KEY, detailsZoom);
+  return true;
+}
 // ⓘ Details opens the side panel; pressing it again for the same agent closes it
 function toggleDrawer(a) {
   if (DETAILS_ONLY) return;
@@ -2391,6 +2410,7 @@ $('#q').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTime
 addEventListener('keydown', e => {
   // ⌘R / Ctrl+R: reload the page, which reads every terminal again right away (like opening it)
   if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'r') { e.preventDefault(); location.reload(); return; }
+  if (detailsZoomKey(e)) return;
   if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && roomish() && !e.target.matches('input, textarea, select')) {
     e.preventDefault(); stepRoom(e.key === 'ArrowRight' ? 1 : -1); return;
   }

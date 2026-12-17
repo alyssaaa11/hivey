@@ -249,6 +249,8 @@ td.j{max-width:420px}
 #drawer{position:fixed;top:0;right:0;bottom:0;width:min(520px,100vw);z-index:40;background:var(--panel);border-left:1px solid var(--line);
   transform:translateX(100%);transition:transform .22s ease;overflow-y:auto;padding:18px 20px 30px;box-shadow:-20px 0 40px rgba(0,0,0,.4)}
 #drawer.open{transform:none}
+/* ⌘+ / ⌘- / ⌘0 (detailsZoomKey): everything but the top bar, so its buttons stay put */
+#drawer>:not(.dbar){zoom:var(--details-zoom,1)}
 /* the panel's top bar: ✕ Close (and, reading a wiki page, ← Back, where it is and ↗ Obsidian) */
 #drawer .dbar{position:sticky;top:-18px;z-index:3;display:flex;align-items:center;gap:8px;margin:-18px -20px 12px;padding:10px 14px;
   background:var(--panel);border-bottom:1px solid var(--line)}
@@ -619,7 +621,8 @@ body.dock-details main,body.dock-details header{margin-right:min(520px,100vw)}
 body.dock-details #drawer{box-shadow:none}
 /* ?details=<id>: only the details panel, filling the page (the hivey app shows it beside the agent's chat) */
 body.details-only header,body.details-only main,body.details-only #toast{display:none}
-body.details-only #drawer{position:static;width:auto;min-height:100vh;transform:none;box-shadow:none;border-left:0;transition:none}
+/* the panel itself scrolls (not the page), so its top bar stays in view */
+body.details-only #drawer{position:static;width:auto;height:100vh;transform:none;box-shadow:none;border-left:0;transition:none}
 body.details-only #drawer .x,body.details-only #drawer [data-act="info"]{display:none}
 /* ?embed=1 (inside superapp, which has its own menu): no header, the views take its height too */
 .embed header{display:none}
