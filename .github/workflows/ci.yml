@@ -89,6 +89,13 @@ jobs:
           components: rustfmt,clippy
           targets: x86_64-pc-windows-msvc
 
+      # The windows-2022 image no longer ships unzip, which install-action needs to unpack
+      # just's .zip ("unzip: command not found" on every PR since about 2026-12-13).
+      - name: Install unzip on Windows
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: choco install unzip --no-progress -y
+
       - name: Install Rust tools
         uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
         with:
