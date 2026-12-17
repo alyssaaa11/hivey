@@ -280,10 +280,11 @@ pub(crate) fn resolve(
 /// What to say when a bare name isn't in the sender's swarm: the swarm or agent it most
 /// likely meant elsewhere, or who is here, so a lost message gets resent instead of dropped.
 fn address_hint(name: &str, home: &Swarm, sender: &Sender, swarms: &[Swarm]) -> String {
-    let elsewhere = swarms
+    // Every fit elsewhere, so a name in two swarms is never resolved by guessing.
+    let elsewhere: Vec<String> = swarms
         .iter()
         .filter(|swarm| swarm.slug != home.slug)
-        .find_map(|swarm| {
+        .filter_map(|swarm| {
             if swarm.slug == name {
                 swarm.master().map(|_| format!("{}/master", swarm.slug))
             } else {
@@ -292,22 +293,27 @@ fn address_hint(name: &str, home: &Swarm, sender: &Sender, swarms: &[Swarm]) -> 
                     .filter(|agent| agent.role.receives_messages())
                     .map(|agent| format!("{}/{}", swarm.slug, agent.key))
             }
-        });
-    match elsewhere {
-        Some(address) if sender.may_cross_swarms() => format!("did you mean {address}?"),
-        Some(address) => format!("ask your master to contact {address}"),
-        None => {
-            let here: Vec<&str> = home
-                .agents
-                .iter()
-                .filter(|agent| agent.role.receives_messages() && !sender.is(home, &agent.key))
-                .map(|agent| agent.key.as_str())
-                .collect();
-            format!(
-                "agents here: {} (hivey swarm directory lists every address)",
-                here.join(", ")
-            )
-        }
+        })
+        .collect();
+    const DIRECTORY: &str = "hivey swarm directory lists each swarm's master address";
+    if !elsewhere.is_empty() {
+        let addresses = elsewhere.join(" or ");
+        return if sender.may_cross_swarms() {
+            format!("did you mean {addresses}?")
+        } else {
+            format!("ask your master to contact {addresses}")
+        };
+    }
+    let here: Vec<&str> = home
+        .agents
+        .iter()
+        .filter(|agent| agent.role.receives_messages() && !sender.is(home, &agent.key))
+        .map(|agent| agent.key.as_str())
+        .collect();
+    if here.is_empty() {
+        format!("no other agent in this swarm ({DIRECTORY})")
+    } else {
+        format!("agents here: {} ({DIRECTORY})", here.join(", "))
     }
 }
 
@@ -564,6 +570,32 @@ mod tests {
             "{err}"
         );
         assert!(err.contains("hivey swarm directory"), "{err}");
+    }
+
+    #[test]
+    fn unknown_name_lists_every_match_and_never_an_empty_list() {
+        // The same name in two other swarms: name both, so the sender doesn't pick one blindly.
+        let swarms = vec![
+            swarm("ideas", &["analyst"]),
+            swarm("tonight", &["scout"]),
+            swarm("later", &["scout"]),
+        ];
+        let master = agent("ideas", "coordinator", Role::Master);
+        let err = resolve("scout", &master, Some("ideas"), &swarms).unwrap_err();
+        assert!(
+            err.contains("did you mean tonight/scout or later/scout?"),
+            "{err}"
+        );
+        // A swarm whose only agent is the sender: say so instead of an empty list.
+        let solo = Swarm::from_manifest(
+            Path::new("/tmp"),
+            &serde_json::json!({"slug": "solo", "agents": {"solo": {"herdr_name": "solo"}}}),
+        )
+        .unwrap();
+        let sender = agent("solo", "solo", Role::Master);
+        let err = resolve("ghost", &sender, Some("solo"), &[solo]).unwrap_err();
+        assert!(err.contains("no other agent in this swarm"), "{err}");
+        assert!(!err.contains("agents here: ("), "{err}");
     }
 
     #[test]
