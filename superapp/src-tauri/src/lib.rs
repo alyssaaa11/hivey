@@ -94,6 +94,10 @@ fn cmd(program: &str) -> Command {
     c.env("PATH", shell_path())
         // If the app was started from inside a Claude Code pane, don't make claude think it is nested.
         .env_remove("CLAUDECODE")
+        // Nor from a hivey pane: an inherited pane id makes `hivey msg send` sign the app's
+        // messages as whichever agent owns (or once owned) that pane.
+        .env_remove("HERDR_PANE_ID")
+        .env_remove("HERDR_ACTIVE_PANE_ID")
         .kill_on_drop(true);
     c
 }
@@ -303,7 +307,8 @@ async fn hivey_send(swarm: String, agent: String, text: String, urgent: bool, se
         return Err("empty message".into());
     }
     let mut c = hivey_in(&session)?;
-    c.args(["msg", "send", &format!("{swarm}/{agent}")]);
+    // Everything typed in the app is the user's own words: never let hivey guess the sender.
+    c.args(["msg", "send", &format!("{swarm}/{agent}"), "--from", "human"]);
     if urgent {
         c.arg("--urgent");
     }

@@ -112,14 +112,13 @@ fn call(op: &str, mut args: Value) -> std::io::Result<Value> {
             object.entry("cwd").or_insert(json!(cwd));
         }
         // The caller's own pane identifies the sender; the focused pane only picks the swarm.
-        if let Ok(pane) = std::env::var(crate::integration::HERDR_PANE_ID_ENV_VAR) {
-            object
-                .entry("from_pane")
-                .or_insert(json!(canonical_pane_id(&pane)));
-        } else if let Ok(pane) = std::env::var(ACTIVE_PANE_ENV_VAR) {
-            object
-                .entry("context_pane")
-                .or_insert(json!(canonical_pane_id(&pane)));
+        // A pane that is gone says nothing: its id lingers in whatever it started (the hivey
+        // app), and the agent once recorded there must not lend that program its name.
+        let live = |var: &str| std::env::var(var).ok().and_then(|pane| live_pane_id(&pane));
+        if let Some(pane) = live(crate::integration::HERDR_PANE_ID_ENV_VAR) {
+            object.entry("from_pane").or_insert(json!(pane));
+        } else if let Some(pane) = live(ACTIVE_PANE_ENV_VAR) {
+            object.entry("context_pane").or_insert(json!(pane));
         }
     }
     super::send_request(&Request {
@@ -138,6 +137,33 @@ fn canonical_pane_id(pane: &str) -> String {
         .ok()
         .and_then(|result| result["pane"]["pane_id"].as_str().map(str::to_string))
         .unwrap_or_else(|| pane.to_string())
+}
+
+/// Like [`canonical_pane_id`], but `None` when hivey says the pane no longer exists.
+fn live_pane_id(pane: &str) -> Option<String> {
+    let request: Request = serde_json::from_value(json!({
+        "id": "cli:swarm:pane.get",
+        "method": "pane.get",
+        "params": { "pane_id": pane },
+    }))
+    .ok()?;
+    pane_from_response(pane, super::send_request(&request).ok())
+}
+
+/// The current id from a `pane.get` reply; the id as given when hivey could not answer.
+fn pane_from_response(pane: &str, response: Option<Value>) -> Option<String> {
+    let Some(response) = response else {
+        return Some(pane.to_string());
+    };
+    if response["error"]["code"] == "pane_not_found" {
+        return None;
+    }
+    Some(
+        response["result"]["pane"]["pane_id"]
+            .as_str()
+            .unwrap_or(pane)
+            .to_string(),
+    )
 }
 
 /// One socket API call by method name and JSON params (the documented wire format).
@@ -1282,6 +1308,29 @@ mod help_tests {
         assert!(!comms.contains("hivey swarm list"));
         assert!(sub_help(MSG_HELP, "hivey msg", "send").contains("--urgent"));
         assert_eq!(sub_help(SWARM_HELP, "hivey swarm", "nope"), SWARM_HELP);
+    }
+}
+
+#[cfg(test)]
+mod pane_tests {
+    use super::*;
+
+    #[test]
+    fn a_gone_pane_is_dropped_and_others_keep_an_id() {
+        let gone = json!({"error": {"code": "pane_not_found", "message": "pane w17:p1 not found"}});
+        assert_eq!(pane_from_response("w17:p1", Some(gone)), None);
+        let moved = json!({"result": {"pane": {"pane_id": "w3:p4"}}});
+        assert_eq!(
+            pane_from_response("w1:p2", Some(moved)).as_deref(),
+            Some("w3:p4")
+        );
+        // No answer, or another error: keep the id as given (as before).
+        assert_eq!(pane_from_response("w1:p2", None).as_deref(), Some("w1:p2"));
+        let other = json!({"error": {"code": "internal", "message": "busy"}});
+        assert_eq!(
+            pane_from_response("w1:p2", Some(other)).as_deref(),
+            Some("w1:p2")
+        );
     }
 }
 
