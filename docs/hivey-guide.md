@@ -322,6 +322,7 @@ Try it safely first with `HIVEY_GITHUB_DRY_RUN=1`.
 | Agent shows `gone` | `hivey swarm relaunch <swarm>` |
 | Agents asking for permission after a restart | Relaunch them once: `hivey swarm relaunch <swarm> <agent>` (records their flags) |
 | Dashboard closed | `hivey swarm addon <swarm> hivey.dashboard` |
+| Pasting an image shows `Ga=t` or `Ga=p` followed by a long string | Hivey skips inline image previews in Apple Terminal automatically. Image attachments still work. For other terminals that show these strings, set `kitty_graphics = false` under `[terminal]` in `~/.config/hivey/config.toml`, then detach with `ctrl+b` followed by `q` and run `hivey` again. |
 | `⌥Q` types a symbol (œ) instead of closing hivey | Your terminal doesn't send Option as Alt: use `ctrl+b` then `q`, or close the terminal tab (agents keep running). To fix ⌥ keys: Terminal.app → Settings → Profiles → Keyboard → "Use Option as Meta key"; iTerm2 → Profiles → Keys → Left Option = Esc+; Ghostty: `macos-option-as-alt = true` |
 | The desktop pet doesn't leave after closing hivey | A hivey window is still open somewhere (another tab, or ⌥Q didn't close it, see above). It leaves ~6s after the last one closes. Find them: `ls ~/.hivey/windows` (one file per open window, named by its process id) and `ps -o tty= -p <id>` for its terminal |
 | Agents waking each other forever | Can't happen: two agents can wake each other at most 6 times in 5 min; further messages become FYI |
