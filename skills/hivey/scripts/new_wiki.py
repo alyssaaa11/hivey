@@ -67,6 +67,8 @@ Your long-term memory is the Obsidian vault `{path}` (relative to this file's fo
 its `CLAUDE.md` (the rules) and `index.md` before working; save sources in `raw/`, keep
 `wiki/` pages, `index.md` and `log.md` up to date as you learn. Don't keep knowledge only in
 this conversation.
+
+When linking a wiki page or report in local Hivey chat, run `hivey agent-map wiki-link "<path to the actual wiki .md file>"` once it exists. Use the returned URL unchanged in a descriptive Markdown link. Generate it on this Mac each time. If the command fails, give the Hivey navigation path (agent → Details → Wiki → page) and say that the direct link is unavailable. Keep relative links or [[wikilinks]] inside the wiki. Never send local reader URLs to external recipients.
 """
 
 

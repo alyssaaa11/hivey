@@ -39,6 +39,8 @@ const EMBED = new URLSearchParams(location.search).get('embed') === '1' && windo
 const DETAILS_ONLY = new URLSearchParams(location.search).get('details') || '';
 // hivey: &wiki=<path>: that details page opens on this wiki page (📊 a favorite's newest report in the hivey app), once
 let detailsWiki = DETAILS_ONLY && new URLSearchParams(location.search).get('wiki') || '';
+// A pane id can disappear or be reassigned after a restart. Keep wiki links tied to their vault.
+const detailsRoot = detailsWiki && new URLSearchParams(location.search).get('wikiRoot');
 // where ⓘ Details opens (⚙ in the hivey app): "overlay" over the page, "docked" beside it, "chat" beside the
 // agent's chat, "window" its own window (both only inside the app; in a browser they dock)
 let detailsMode = 'overlay';
@@ -1262,7 +1264,9 @@ function mdToHtml(src) {
 // ?details=<id>: the page is just this agent's details, redrawn at each update (keeping your scroll)
 function renderDetailsOnly() {
   document.body.classList.add('details-only');
-  const a = agents.find(x => x.id === DETAILS_ONLY || x.pane === DETAILS_ONLY);
+  const desks = detailsRoot ? agents.filter(x => x.wiki?.short === detailsRoot) : agents;
+  const a = desks.find(x => x.id === DETAILS_ONLY) || desks.find(x => x.pane === DETAILS_ONLY)
+    || (detailsRoot && desks[0]);
   const el = $('#drawer');
   if (!a) { el.classList.add('open'); el.innerHTML = '<div class="meta" style="padding:20px">No details for this agent yet (the fleet updates every few seconds).</div>'; return; }
   if (detailsWiki) { const p = detailsWiki; detailsWiki = ''; return readWiki(a, p); }  // cleared first: the next update keeps the page

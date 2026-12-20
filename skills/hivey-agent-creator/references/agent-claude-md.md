@@ -171,6 +171,8 @@ to this file). Follow its `CLAUDE.md` (Ingest / Query / Lint workflows). Put sou
 researching anything, query the wiki first: you may already know it. After every run, ingest
 what you learned.
 
+When linking a wiki page or report in local Hivey chat, run `hivey agent-map wiki-link "<path to the actual wiki .md file>"` once it exists. Use the returned URL unchanged in a descriptive Markdown link. Generate it on this Mac each time. If the command fails, give the Hivey navigation path (agent → Details → Wiki → page) and say that the direct link is unavailable. Keep relative links or [[wikilinks]] inside the wiki. Never send local reader URLs to external recipients.
+
 <NONE> You have no external memory. The Status section below is everything you'll remember,
 so keep it accurate.
 

@@ -6,6 +6,7 @@
 const HELP: &str = "\
 usage: hivey agent-map open              open the latest map (its navbar has Stats, Logs, Sessions);
                                          the first time, builds the pages in seconds, the map after
+       hivey agent-map wiki-link PAGE.md print the local Wiki reader URL for a page in the fleet
        hivey agent-map fleet [--no-llm]  the agent fleet: every live agent at a desk on
                                          a 3D spaceship, one ship per hivey session, its current job
                                          read from its terminal and session log and summed up by
@@ -36,10 +37,11 @@ const SCRIPT: &str = "hivey-agent-map/scripts/agent_map.py";
 /// The installed skill's script, else the one in the hivey repo.
 fn script() -> Option<std::path::PathBuf> {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-    let installed = home.map(|home| home.join(".claude/skills").join(SCRIPT));
+    let installed = home.iter().flat_map(|home| {
+        [".claude/skills", super::skill::CODEX_SKILLS].map(|skills| home.join(skills).join(SCRIPT))
+    });
     let repo = crate::hivey::repo().join("skills").join(SCRIPT);
     installed
-        .into_iter()
         .chain(std::iter::once(repo))
         .find(|path| path.is_file())
 }

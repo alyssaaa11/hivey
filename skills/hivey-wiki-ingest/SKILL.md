@@ -43,3 +43,4 @@ format its log uses, follow it; do not impose another layout.
    `raw/` if missing). If it is a description, find the underlying material first and ask when unclear.
 4. Execute the vault's Ingest workflow (summary page, update related pages, links, refresh `index.md`, append to `log.md`).
 5. End with a short summary: pages created, pages updated, and the new `log.md` line.
+   When linking a wiki page or report in local Hivey chat, run `hivey agent-map wiki-link "<path to the actual wiki .md file>"` once it exists. Use the returned URL unchanged in a descriptive Markdown link. Generate it on this Mac each time. If the command fails, give the Hivey navigation path (agent → Details → Wiki → page) and say that the direct link is unavailable. Keep relative links or [[wikilinks]] inside the wiki. Never send local reader URLs to external recipients.

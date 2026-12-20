@@ -11,6 +11,7 @@
     agent_map.py nightly [--model sonnet] [--no-llm] [--open]
                                                  a full report in ~/.hivey/agent-map/reports/<date>/
     agent_map.py open                            open the latest report (hivey menu → agent jobs)
+    agent_map.py wiki-link PAGE.md               print the local Hivey reader URL for an existing wiki page
     agent_map.py fleet [open|run] [--no-llm]    the agent fleet: every live agent at a desk, its current
                                                  job (terminal + session log, summed up by Sonnet), context
                                                  and compact/clear advice (hivey menu → agent fleet)
@@ -1108,6 +1109,38 @@ def context_cmd(agents: list, size: str | None) -> int:
     return code
 
 
+def wiki_link(page: Path) -> str:
+    """Resolve the actual file, including Hub vault symlinks, against the fleet's own desks."""
+    import serve
+    from urllib.parse import urlencode, quote
+
+    target = page.expanduser().resolve(strict=True)
+    if target.suffix != ".md" or not target.is_file():
+        raise ValueError("expected an existing Markdown wiki page")
+    port = serve.running(current_only=False)
+    if not port:
+        raise ValueError("Hivey's local reader is offline")
+    desks = json.loads(serve.FLEET_JSON.read_text())["agents"]
+    matches = []
+    for desk in desks:
+        wiki = desk.get("wiki") or {}
+        if not (desk.get("id") and wiki.get("dir") and wiki.get("short")):
+            continue
+        root = Path(wiki["dir"]).resolve()
+        if target.is_relative_to(root):
+            # Prefer the innermost vault and its primary desk over another session.
+            rank = (-len(root.parts), bool(desk.get("stopped")), desk.get("role") != "agent", desk["id"])
+            matches.append((rank, desk, target.relative_to(root).as_posix()))
+    if not matches:
+        raise ValueError("no Hivey wiki owns this file")
+    _, desk, rel = min(matches, key=lambda match: match[0])
+    ok, result = serve.read_wiki_page(desk, rel)
+    if not ok or result["path"] != rel:
+        raise ValueError("the Hivey reader could not resolve the exact page")
+    params = urlencode({"details": desk["id"], "wiki": rel, "wikiRoot": desk["wiki"]["short"]}, quote_via=quote)
+    return f"http://127.0.0.1:{port}/fleet/?{params}"
+
+
 def main() -> int:
     if sys.argv[1:2] in (["dashboard"], ["dashboards"]):  # the fleet page's Dashboards list, from the shell
         import dashboards
@@ -1117,6 +1150,8 @@ def main() -> int:
         return automode.main(sys.argv[2:])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    wiki = sub.add_parser("wiki-link", help="print a local Hivey Wiki reader link")
+    wiki.add_argument("page", type=Path, help="path to the .md file inside a fleet wiki")
     s = sub.add_parser("scan")
     s.add_argument("--days", type=int, default=7)
     s.add_argument("--out", default=str(STATE / "snapshot.json"))
@@ -1208,6 +1243,13 @@ def main() -> int:
     if a.cmd == "refresh":
         import report
         return report.refresh(scan, a.days, "sonnet")
+    if a.cmd == "wiki-link":
+        try:
+            print(wiki_link(a.page))
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+            print(f"wiki-link: {exc}", file=sys.stderr)
+            return 1
+        return 0
     if a.cmd == "serve":
         import serve
         return serve.serve()

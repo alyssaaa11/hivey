@@ -133,6 +133,8 @@ python3 $S/swarm_tasks.py set <ID> blocked --as <agent> --note "waiting on …"
 app/ → integrator`. Say who waits for whom and what each one can do while waiting.>
 
 ### Reports (wiki)
+When linking a wiki page or report in local Hivey chat, run `hivey agent-map wiki-link "<path to the actual wiki .md file>"` once it exists. Use the returned URL unchanged in a descriptive Markdown link. Generate it on this Mac each time. If the command fails, give the Hivey navigation path (agent → Details → Wiki → page) and say that the direct link is unavailable. Keep relative links or [[wikilinks]] inside the wiki. Never send local reader URLs to external recipients.
+
 Write reports as Markdown in `<vault>/raw/reports/<agent>/`, named `<agent>-<topic>_YYYY-MM-DD.md`:
 - a **milestone report** each time a deliverable is DONE (what you did, key findings, paths);
 - a **final report** `<agent>-final-report_YYYY-MM-DD.md` before you send FINISHED (objective,

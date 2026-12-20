@@ -204,6 +204,15 @@ hivey agent-map schedule install [--at 06:30] [--model sonnet]   # | remove | st
 - When you are the nightly model: follow the prompt you were given, change only `map.json`,
   `agent-map.html` and `links.json` (through `link`), and stop after the map passes.
 
+## Link to a wiki report in local Hivey chat
+
+When linking a wiki page or report in local Hivey chat, run `hivey agent-map wiki-link "<path to the actual wiki .md file>"` after saving it. Use the returned URL unchanged in a descriptive Markdown link. Generate it on this Mac each time. A file link opens the editor and `hivey://report` may be unavailable. If the command fails, give the Hivey navigation path (agent → Details → Wiki → page) and say that the direct link is unavailable. Keep relative links or [[wikilinks]] inside the wiki. Never send local reader URLs to external recipients.
+
+The command resolves the file through vault symlinks, looks up the current desk and local
+server port, and checks the Wiki reader can read the page. It prints only the URL on success.
+The link follows the same vault across desk changes while the local server address stays the same.
+For example, from an agent folder run `hivey agent-map wiki-link "./example-wiki/wiki/reports/weekly.md"`.
+
 ## Agent fleet (what every agent does now)
 
 `hivey agent-map fleet` (or `fleet`; inside the hivey app: hivey menu → app) opens http://127.0.0.1:42817/fleet/ (old /fleet/ links redirect there; files in `reports/fleet/`; with the hivey desktop app installed it opens the app instead, which shows the fleet; without it, a fleet tab already open in Chrome is reloaded and brought to the front, otherwise it opens in a new Chrome window, not a tab in yours; `HIVEY_FLEET_BROWSER=1` forces Chrome; the desktop pet's click does the same by default): every live
