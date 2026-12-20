@@ -1067,9 +1067,10 @@ async fn fleet_favorites() -> Result<Value, String> {
         .arg(format!("{origin}/hv-fleet-settings"));
     let o = run_cmd(c, Duration::from_secs(15)).await?;
     let settings: Value = serde_json::from_str(&o.stdout).map_err(|_| "the fleet server did not answer with its settings".to_string())?;
-    const KEEP: [&str; 20] = [
+    // hivey: wiki (its newest pages and reports): 📊 on a favorite opens its newest report
+    const KEEP: [&str; 21] = [
         "id", "pane", "hv_session", "name", "emoji", "status", "hibernated", "asleep", "stopped", "outside", "superapp",
-        "session", "cwd", "cli_id", "role", "swarm", "schedules", "last_activity", "you_at", "task_log",
+        "session", "cwd", "cli_id", "role", "swarm", "schedules", "last_activity", "you_at", "task_log", "wiki",
     ];
     let agents: Vec<Value> = data["agents"]
         .as_array()
@@ -1180,7 +1181,7 @@ fn stage_manager_on() -> bool {
 /// Opens one agent's ⓘ Details (the fleet page's panel, kept current) in its own window, above the others
 /// and movable anywhere; when it is open already it switches to this agent.
 #[tauri::command]
-async fn details_window(app: AppHandle, id: String, only_if_open: Option<bool>) -> Result<(), String> {
+async fn details_window(app: AppHandle, id: String, only_if_open: Option<bool>, wiki: Option<String>) -> Result<(), String> {
     if id.is_empty() || id.len() > 200 || !id.chars().all(|c| c.is_ascii_alphanumeric() || ":/._- ".contains(c)) {
         return Err("bad agent id".into());
     }
@@ -1189,7 +1190,11 @@ async fn details_window(app: AppHandle, id: String, only_if_open: Option<bool>) 
     if only_if_open.unwrap_or(false) && app.get_webview_window("details").is_none() {
         return Ok(());
     }
-    let url: tauri::Url = format!("{}?details={enc}", fleet_url().await?).parse().map_err(|e| format!("bad url: {e}"))?;
+    let mut url: tauri::Url = format!("{}?details={enc}", fleet_url().await?).parse().map_err(|e| format!("bad url: {e}"))?;
+    // hivey: 📊 on a favorite: Details opens on that wiki page (the fleet server checks the path when it reads it)
+    if let Some(w) = wiki.filter(|w| !w.is_empty() && w.len() <= 500) {
+        url.query_pairs_mut().append_pair("wiki", &w);
+    }
     if let Some(w) = app.get_webview_window("details") {
         w.navigate(url).map_err(|e| e.to_string())?;
         let _ = w.set_focus();

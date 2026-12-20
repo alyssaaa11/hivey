@@ -37,6 +37,8 @@ ui.hvSession ??= '';  // the session bar: '' every session, else only that hivey
 const EMBED = new URLSearchParams(location.search).get('embed') === '1' && window.parent !== window;
 // ?details=<agent id>: only that agent's ⓘ Details, kept current (the hivey app shows it beside the agent's chat)
 const DETAILS_ONLY = new URLSearchParams(location.search).get('details') || '';
+// hivey: &wiki=<path>: that details page opens on this wiki page (📊 a favorite's newest report in the hivey app), once
+let detailsWiki = DETAILS_ONLY && new URLSearchParams(location.search).get('wiki') || '';
 // where ⓘ Details opens (⚙ in the hivey app): "overlay" over the page, "docked" beside it, "chat" beside the
 // agent's chat, "window" its own window (both only inside the app; in a browser they dock)
 let detailsMode = 'overlay';
@@ -1263,6 +1265,7 @@ function renderDetailsOnly() {
   const a = agents.find(x => x.id === DETAILS_ONLY || x.pane === DETAILS_ONLY);
   const el = $('#drawer');
   if (!a) { el.classList.add('open'); el.innerHTML = '<div class="meta" style="padding:20px">No details for this agent yet (the fleet updates every few seconds).</div>'; return; }
+  if (detailsWiki) { const p = detailsWiki; detailsWiki = ''; return readWiki(a, p); }  // cleared first: the next update keeps the page
   if (el.contains(document.activeElement) && document.activeElement !== document.body) return;  // you are using a control
   const top = el.scrollTop;
   openDrawer(a);

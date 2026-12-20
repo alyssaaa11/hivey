@@ -609,7 +609,7 @@ html.mine-color .msg.user .bubble, html.mine-color .app.themed .msg.user .bubble
   background: rgba(245,184,61,.12); border: 1px solid rgba(245,184,61,.35); }
 .favbar-row { flex: 1; display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; align-items: stretch; scrollbar-width: thin; }
 .favbar-row > .muted { align-self: center; }
-.favcard { --tc: 148 163 184; position: relative; flex: none; display: flex; align-items: center; gap: 9px; min-width: 150px; max-width: 220px;
+.favcard { --tc: 148 163 184; position: relative; flex: none; display: flex; align-items: center; gap: 9px; min-width: 190px; max-width: 240px;
   padding: 6px 12px; border-radius: 14px; cursor: pointer; user-select: none; -webkit-user-select: none;
   background: rgba(var(--tc) / .10); border: 1.5px solid rgba(var(--tc) / .55); transition: background .15s, transform .15s; }
 .favcard:hover { background: rgba(var(--tc) / .2); transform: translateY(-1px); }
@@ -629,6 +629,17 @@ html.mine-color .msg.user .bubble, html.mine-color .app.themed .msg.user .bubble
 .favcard-star { position: absolute; bottom: 4px; right: 6px; padding: 0; width: 20px; height: 20px; border: 0; background: none; cursor: pointer;
   color: #facc15; font-size: 15px; line-height: 20px; text-shadow: 0 0 8px rgba(250,204,21,.8); opacity: .85; }
 .favcard-star:hover { opacity: 1; transform: scale(1.2); }
+/* hivey: ⓘ beside the star opens the favorite's Details (its latest reports) */
+.favcard-info { position: absolute; bottom: 4px; right: 28px; padding: 0; width: 20px; height: 20px; border: 0; background: none; cursor: pointer;
+  color: #7dd3fc; font-size: 15px; line-height: 20px; opacity: .8; }
+.favcard-info:hover { opacity: 1; transform: scale(1.2); }
+/* hivey: 📊 its newest report, left of ⓘ: bright with a dot until you open it */
+.favcard-rep { position: absolute; bottom: 4px; right: 50px; padding: 0; width: 20px; height: 20px; border: 0; background: none; cursor: pointer;
+  font-size: 14px; line-height: 20px; opacity: .45; filter: grayscale(.6); }
+.favcard-rep.fresh { opacity: 1; filter: none; }
+.favcard-rep.fresh::after { content: ""; position: absolute; top: 0; right: 0; width: 6px; height: 6px; border-radius: 50%; background: #f472b6; box-shadow: 0 0 6px #f472b6; }
+.favcard-rep:hover { opacity: 1; filter: none; transform: scale(1.2); }
+.favcard-st { padding-right: var(--btns, 26px); min-width: 0; overflow: hidden; }
 .favcard-acts { position: absolute; top: 3px; right: 4px; display: none; gap: 2px; }
 .favcard:hover .favcard-acts { display: flex; }
 .favcard-acts button { padding: 0 3px; font-size: 11px; line-height: 16px; border-radius: 5px; background: rgba(12,15,23,.85); }

@@ -39,6 +39,8 @@ export interface FavAgent {
   task_log?: { title?: string; done?: string; done_at?: string } | null;
   task?: string | null;
   job?: string | null;
+  /** hivey: its wiki's newest pages and reports (the fleet's ⓘ Details list) */
+  wiki?: { recent?: { path: string; title: string; at: string; folder?: string }[] } | null;
 }
 
 export interface Swarm {
@@ -119,7 +121,7 @@ export const api = {
   fleetSettings: (patch?: Partial<FleetSettings>) => invoke<FleetSettings & { error?: string }>("fleet_settings", { patch }),
   petList: () => invoke<{ current: string | null; pets: { id: string; name: string; about: string }[] }>("pet_list"),
   petUse: (id: string | null) => invoke<string>("pet_use", { id }),
-  detailsWindow: (id: string, onlyIfOpen = false) => invoke<void>("details_window", { id, onlyIfOpen }),
+  detailsWindow: (id: string, onlyIfOpen = false, wiki?: string) => invoke<void>("details_window", { id, onlyIfOpen, wiki }),
   menuWindow: (open: boolean) => invoke<void>("menu_window", { open }),
   /** hivey: opens or closes the ⭐ Favorites bar in its own window. */
   favoritesWindow: (open: boolean, tasks = false) => invoke<void>("favorites_window", { open, tasks }),

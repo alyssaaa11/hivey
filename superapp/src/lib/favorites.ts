@@ -8,6 +8,8 @@ export const FAV_CLICKS: [FavClick, string][] = [
   ["terminal", "🖥️ Its terminal"],
   ["card", "🃏 Its card in Agents"],
 ];
+/** What a card's own button opens: a FavClick, or ⓘ its Details (reports, last report, wiki, log). */
+export type FavHow = FavClick | "details";
 export const FAV_CLICK_KEY = "superapp.favs.click";
 export const FAVS_OUT_KEY = "superapp.favsOut.v1";
 /** the 📋 Tasks bar (each favorite's current task) is open */
@@ -73,6 +75,31 @@ export function chatAsk(a: FavAgent): Record<string, unknown> | null {
   const hv = a.hv_session && a.hv_session !== "default" ? a.hv_session : undefined;
   return { hivey: "open-agent", pane: a.pane, name: a.name, details: false, ...(hv ? { hvSession: hv } : {}) };
 }
+
+/** ⓘ on a favorite: its chat with Details beside it, or null when it has no chat to sit beside
+ *  (an app chat, a stopped or asleep agent): then Details opens in its own window.
+ *  report: a wiki page (its path in the wiki) that Details opens on. */
+export function detailsAsk(a: FavAgent, report?: string): Record<string, unknown> | null {
+  const ask = chatAsk(a);
+  return ask && ask.hivey !== "open-chat" ? { ...ask, details: true, ...(report ? { report } : {}) } : null;
+}
+
+/** A wiki page that is a report: in a reports/daily/briefs folder, a raw/ report, or a merged research report. */
+export const isReport = (path: string) => /(^|\/)(reports?|daily|briefs?|raw)\//i.test(path) || /(^|\/)merged\.md$/i.test(path);
+
+export interface Report { path: string; title: string; at: string }
+/** Its newest report, from the fleet's ⓘ Details list (wiki.recent), or null. */
+export function latestReport(a: FavAgent | null): Report | null {
+  let best: Report | null = null;
+  for (const r of a?.wiki?.recent ?? []) {
+    if (r && typeof r.path === "string" && isReport(r.path) && (!best || (r.at || "") > best.at)) best = { path: r.path, title: r.title || r.path, at: r.at || "" };
+  }
+  return best;
+}
+
+/** 📊 on a favorite: bright until you open that report (you opened: favorite name → the report's time) */
+export const REPORT_SEEN_KEY = "superapp.favs.reportSeen.v1";
+export const reportIsNew = (r: Report, seenAt: string | undefined) => !seenAt || r.at > seenAt;
 
 // ---------- the 📋 Tasks bar: each favorite's current task (fleet.js taskTitle / taskLabel) ----------
 

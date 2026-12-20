@@ -16,7 +16,7 @@ import { agentChats, type AgentChat, type Pane } from "./lib/agents";
 import { resetChatButtons, saveChatButtons, setExplainAlways, useChatButtons, useExplainAlways, withExplain, type ChatButton } from "./lib/chatButtons";
 import { Markdown } from "./render/Markdown";
 import type { FavOpen } from "./FavBar";
-import { chatAsk, FAV_CLICK_KEY, FAV_CLICKS, FAVS_OUT_KEY, FAVTASKS_OUT_KEY, loadFavClick, type FavClick } from "./lib/favorites";
+import { chatAsk, detailsAsk, FAV_CLICK_KEY, FAV_CLICKS, FAVS_OUT_KEY, FAVTASKS_OUT_KEY, loadFavClick, type FavClick } from "./lib/favorites";
 import { MediaStrip } from "./render/Media";
 import { QuestionCard } from "./render/QuestionCard";
 import { isAnswered, parsePending, type KeyStep, type PendingQuestion } from "./lib/questions";
@@ -65,7 +65,7 @@ function loadChats(): Record<string, ClaudeChat> {
 }
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-type View = { type: "claude"; id: string } | { type: "agent"; pane: string; name?: string; from?: string; details?: boolean; outside?: AgentChat } | { type: "chatgpt"; id: string } | { type: "showcase" } | { type: "settings" } | { type: "fleet"; v: string; pick?: string; n?: number };
+type View = { type: "claude"; id: string } | { type: "agent"; pane: string; name?: string; from?: string; details?: boolean; outside?: AgentChat; report?: string; n?: number } | { type: "chatgpt"; id: string } | { type: "showcase" } | { type: "settings" } | { type: "fleet"; v: string; pick?: string; n?: number };
 
 /** Going back to the page open before this one (each page's ← Back pill, ⌘← or ⌘[). */
 const BackCtx = createContext<(() => void) | null>(null);
@@ -241,21 +241,23 @@ function ClaudeView({ c, update, onSend, onStop }: {
 // ---------- hivey agent ----------
 
 /** The agent's ⓘ Details from the fleet page (its reports, wiki pages, log), kept current, beside its chat. */
-function AgentDetails({ id }: { id: string }) {
+function AgentDetails({ id, report }: { id: string; report?: string }) {
   const [base, setBase] = useState<string | null>(null);
   useEffect(() => {
     api.fleetUrl().then(setBase, () => setBase(null));
   }, []);
   return (
     <aside className="agent-details">
-      {base ? <iframe src={`${base}?details=${encodeURIComponent(id)}&embed=1`} title="Agent details" /> : <div className="muted small pad">loading its details…</div>}
+      {base ? <iframe key={report ?? ""} src={`${base}?details=${encodeURIComponent(id)}&embed=1${report ? `&wiki=${encodeURIComponent(report)}` : ""}`} title="Agent details" /> : <div className="muted small pad">loading its details…</div>}
     </aside>
   );
 }
 
-function AgentView({ a, detailsMode, openDetails, onMoved }: { a: AgentChat; detailsMode: string; openDetails?: boolean; onMoved?: (pane: string) => void }) {
+function AgentView({ a, detailsMode, openDetails, report, ask, onMoved }: { a: AgentChat; detailsMode: string; openDetails?: boolean; report?: string; ask?: number; onMoved?: (pane: string) => void }) {
   const [moving, setMoving] = useState<"ask" | "busy" | null>(null);
   const [showDetails, setShowDetails] = useState(!!openDetails); // only when asked for (ⓘ Details here or on its card)
+  // hivey: ⓘ or 📊 on a favorite while this chat is already open: show Details again (ask changes each click)
+  useEffect(() => { if (openDetails && ask) setShowDetails(true); }, [openDetails, ask]);
   // ✕ Close inside the Details panel beside the chat (the fleet page in its iframe asks to be hidden)
   useEffect(() => {
     const onClose = (e: MessageEvent) => { if (e.data && e.data.hivey === "close-details") setShowDetails(false); };
@@ -383,7 +385,7 @@ function AgentView({ a, detailsMode, openDetails, onMoved }: { a: AgentChat; det
       />
       )}
     </div>
-    {detailsMode !== "window" && showDetails && <AgentDetails id={a.id} />}
+    {detailsMode !== "window" && showDetails && <AgentDetails id={a.id} report={openDetails ? report : undefined} key={`${report ?? ""}:${ask ?? 0}`} />}
     </div>
   );
 }
@@ -1429,7 +1431,7 @@ function FavoritesBarCard({ out, setOut, tasksOut, setTasksOut, click, setClick 
           {FAV_CLICKS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
         </select>
       </label>
-      <div className="set-row"><span className="muted small">⧉ on the Favorites panel in Agents or Tasks opens its bar. Hover an agent for 💬 🖥️ 🃏 to open it another way once (🃏 in the Tasks bar shows its card in Tasks). An agent that is stopped or not running opens its card, where you can start it.</span></div>
+      <div className="set-row"><span className="muted small">⧉ on the Favorites panel in Agents or Tasks opens its bar. ⓘ beside an agent's star opens its Details (latest reports, wiki, log); 📊 opens its newest report, bright with a dot until you read it. Hover an agent for 💬 🖥️ 🃏 to open it another way once (🃏 in the Tasks bar shows its card in Tasks). An agent that is stopped or not running opens its card, where you can start it.</span></div>
     </div>
   );
 }
@@ -1660,6 +1662,8 @@ export default function App() {
   const [favClick, setFavClick] = useState<FavClick>(loadFavClick);
   const favClickRef = useRef(favClick);
   favClickRef.current = favClick;
+  const detailsModeRef = useRef(detailsMode); // ⓘ on a favorite opens Details where Settings says
+  detailsModeRef.current = detailsMode;
   const fleetAskRef = useRef<((d: unknown) => void) | null>(null);
 
   useEffect(() => {
@@ -1742,6 +1746,8 @@ export default function App() {
 
   // The embedded fleet page (127.0.0.1) asks to open an agent: show its chat here, not its terminal.
   useEffect(() => {
+    // hivey: ⓘ / 📊 on a favorite: the report Details opens on, and a new n each click (it reopens a hidden panel)
+    const asked = (d: any) => (d.details === true ? { n: Date.now(), ...(typeof d.report === "string" && d.report ? { report: d.report } : {}) } : {});  // eslint-disable-line @typescript-eslint/no-explicit-any
     // hivey: one handler for the fleet page's asks and the ⭐ Favorites bar's (fleetAskRef)
     const handle = (d: any) => {  // eslint-disable-line @typescript-eslint/no-explicit-any
       if (d && typeof d.hivey === "string" && d.hivey.startsWith("open-")) api.uiLog(`fleet asks: ${d.hivey} ${d.pane ?? d.id ?? d.chat ?? ""}`);
@@ -1779,7 +1785,7 @@ export default function App() {
       // A Claude Code session outside hivey (a plain terminal tab): its rich chat from its session log.
       if (d && d.hivey === "open-outside" && typeof d.id === "string" && typeof d.session === "string" && typeof d.cwd === "string") {
         const outside: AgentChat = { id: d.id, group: "outside hivey", title: typeof d.name === "string" ? d.name : d.cwd, cwd: d.cwd, session: d.session, status: typeof d.status === "string" ? d.status : "idle", kind: "claude", queued: 0, main: false, outside: true };
-        setView((prev) => ({ type: "agent", pane: d.id, name: outside.title, details: d.details === true, outside, from: prev?.type === "fleet" ? prev.v : prev?.type === "agent" ? prev.from : undefined }));
+        setView((prev) => ({ type: "agent", pane: d.id, name: outside.title, details: d.details === true, outside, ...asked(d), from: prev?.type === "fleet" ? prev.v : prev?.type === "agent" ? prev.from : undefined }));
         return;
       }
       if (!d || d.hivey !== "open-agent" || typeof d.pane !== "string" || !d.pane) return;
@@ -1793,7 +1799,7 @@ export default function App() {
       }
       const pane = hv ? `${hv}/${d.pane}` : d.pane;
       // Remember the fleet view it came from: it stays lit in the menu and "← back" returns to it.
-      setView((prev) => ({ type: "agent", pane, name, details: d.details === true, from: prev?.type === "fleet" ? prev.v : prev?.type === "agent" ? prev.from : undefined }));
+      setView((prev) => ({ type: "agent", pane, name, details: d.details === true, ...asked(d), from: prev?.type === "fleet" ? prev.v : prev?.type === "agent" ? prev.from : undefined }));
       refreshAgents();
     };
     fleetAskRef.current = handle;
@@ -2065,12 +2071,26 @@ export default function App() {
       listen("favs-closed", () => setFavsOut(false)),
       listen("favtasks-closed", () => setFavTasksOut(false)),
       listen<FavOpen>("favs-open", (e) => {
-        const { name, agent, how, tasks } = e.payload;
+        const { name, agent, how, tasks, report } = e.payload;
         onTasks = tasks === true;
         const mode = how ?? favClickRef.current;
         api.uiLog(`favorites bar: ${mode} ${name}`);
         // not running now: its card in Agents, where it can be started
         if (!agent) return card(name);
+        // ⓘ Details: beside its chat (as Settings → Details panel says), or in its own window
+        if (mode === "details") {
+          const ask = detailsModeRef.current === "window" ? null : detailsAsk(agent, report);
+          if (ask && fleetAskRef.current) {
+            fleetAskRef.current(ask);
+            raise();
+            return;
+          }
+          api.detailsWindow(agent.id, false, report).catch((err) => {
+            api.uiLog(`favorites details: ${err}`);
+            card(agent.id);
+          });
+          return;
+        }
         // the terminal comes to the front by itself: the app stays behind it (app chats have none)
         if (mode === "terminal" && !agent.superapp) {
           api.agentTerminal(agent.id).catch((err) => {  // no terminal to show: its card instead
@@ -2118,6 +2138,7 @@ export default function App() {
           />
         ) : activeAgent ? (
           <AgentView key={activeAgent.id} a={activeAgent} detailsMode={detailsMode} openDetails={view?.type === "agent" && view.details}
+            report={view?.type === "agent" ? view.report : undefined} ask={view?.type === "agent" ? view.n : undefined}
             onMoved={(pane) => { setView((prev) => ({ type: "agent", pane, name: activeAgent.title.replace(/ \(outside hivey\)$/, ""), from: prev?.type === "agent" ? prev.from : undefined })); refreshAgents(); }} />
         ) : view?.type === "agent" ? (
           <div className="pane">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatAsk, favoriteCards, taskOf, tone } from "./favorites";
+import { chatAsk, detailsAsk, favoriteCards, isReport, latestReport, reportIsNew, taskOf, tone } from "./favorites";
 import type { FavAgent } from "./api";
 
 const a = (o: Partial<FavAgent>): FavAgent => ({ id: o.name ?? "x", name: "x", ...o });
@@ -69,5 +69,38 @@ describe("taskOf", () => {
   it("no task words: its job, else its name", () => {
     expect(taskOf(a({ name: "x-content · s2", job: "Drafting posts" }), now).title).toBe("Drafting posts");
     expect(taskOf(a({ name: "x-content · s2" }), now).title).toBe("x-content");
+  });
+});
+
+describe("ⓘ details and 📊 reports", () => {
+  it("opens Details beside a chat it can open, else in its own window", () => {
+    expect(detailsAsk(a({ id: "1", pane: "p1", status: "idle" }), "wiki/reports/x.md")).toEqual({ hivey: "open-agent", pane: "p1", name: "x", details: true, report: "wiki/reports/x.md" });
+    expect(detailsAsk(a({ id: "1", pane: "p1" }))).toEqual({ hivey: "open-agent", pane: "p1", name: "x", details: true });
+    expect(detailsAsk(a({ id: "o", outside: true, session: "s", cli_id: "claude", cwd: "/w" }))).toMatchObject({ hivey: "open-outside", details: true });
+    expect(detailsAsk(a({ id: "c", superapp: { kind: "claude", chat: "c1" } }))).toBeNull();
+    expect(detailsAsk(a({ id: "s", pane: "p", stopped: true }))).toBeNull();
+  });
+
+  it("picks the newest report, not a page that only mentions reports", () => {
+    expect(isReport("wiki/reports/2026-12-20.md")).toBe(true);
+    expect(isReport("reports/2026-12-20-nothing-new.md")).toBe(true);
+    expect(isReport("raw/2026-12-01-report.md")).toBe(true);
+    expect(isReport("research/topic/merged.md")).toBe(true);
+    expect(isReport("wiki/content/pitch-evidence-agent-reports.md")).toBe(false);
+    const ag = a({ wiki: { recent: [
+      { path: "wiki/content/notes.md", title: "notes", at: "2026-12-20T09:00:00+00:00" },
+      { path: "reports/2026-12-19.md", title: "19", at: "2026-12-19T07:00:00+00:00" },
+      { path: "reports/2026-12-20.md", title: "20", at: "2026-12-20T07:00:00+00:00" },
+    ] } });
+    expect(latestReport(ag)).toEqual({ path: "reports/2026-12-20.md", title: "20", at: "2026-12-20T07:00:00+00:00" });
+    expect(latestReport(a({}))).toBeNull();
+    expect(latestReport(null)).toBeNull();
+  });
+
+  it("keeps a report bright until it is opened", () => {
+    const r = { path: "reports/a.md", title: "a", at: "2026-12-20T07:00:00+00:00" };
+    expect(reportIsNew(r, undefined)).toBe(true);
+    expect(reportIsNew(r, "2026-12-20T07:00:00+00:00")).toBe(false);
+    expect(reportIsNew(r, "2026-12-19T07:00:00+00:00")).toBe(true);
   });
 });
