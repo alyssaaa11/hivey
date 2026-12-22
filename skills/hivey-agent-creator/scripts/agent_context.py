@@ -68,8 +68,36 @@ def main():
         if lines:
             out.append(f"- Newest entries in {progress}:\n" + "\n".join(f"  {l.strip()}" for l in lines[:5]))
 
+    if wants_job_question(event.get("source")):
+        out.append(JOB_QUESTION)
+
     if len(out) > 1:
         print("\n".join(out))
+
+
+# Ask what the session is for, so the user can pick Code Mode or normal mode for the job (a running session can't
+# switch). Startup/resume: only when hivey opens or relaunches the agent (HIVEY_ENV in a hivey pane), so night jobs
+# run outside hivey never get it. /clear: in or out of hivey, because only a person types /clear. Never after
+# compaction. HIVEY_JOB_ASKED=1: a launcher already asked, so skip startup/resume. HIVEY_ASK_JOB=0 switches it off.
+JOB_QUESTION = """- Job question: on the first message the user types themselves in this session, before working on it,
+  ask the user what this session is for (AskUserQuestion, header "Job"), unless the message already makes it clear:
+  1. "Investigation, research, web or wiki": best in normal mode (with Chrome if the agent uses it).
+  2. "Data crunching or the same change in many files, no browser": best in Code Mode.
+  3. "Coding project": best in normal mode; Code Mode only for repetitive multi-file work.
+  This session is in Code Mode if you have a tool named REPL; otherwise it is in normal mode. It can't switch.
+  If the job fits this mode, just start. Data work in normal mode: do the data part with a small script you run and
+  say that full Code Mode needs a new session started with CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1. Browser work in
+  Code Mode: say it needs a new session with CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 and --chrome.
+  Never ask on automatic messages (from hivey, another agent, a schedule, or relayed from Slack)."""
+
+
+def wants_job_question(source):
+    if os.environ.get("HIVEY_ASK_JOB") == "0":
+        return False
+    if source == "clear":
+        return True
+    return (source in ("startup", "resume") and bool(os.environ.get("HIVEY_ENV"))
+            and os.environ.get("HIVEY_JOB_ASKED") != "1")
 
 
 if __name__ == "__main__":
