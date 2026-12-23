@@ -413,6 +413,36 @@ def wiki_dir(folder: str | None, space: str = "") -> Path | None:
     return None
 
 
+REPORT_PATH = re.compile(r"(^|/)(reports?|daily|briefs?|raw)/", re.I)
+
+
+def is_report_path(rel: str) -> bool:
+    """A wiki page that is a report: in a reports/daily/briefs folder, a raw/ report, or a merged research
+    report (the hivey app's favorites.ts isReport says the same)."""
+    rel = rel.replace(os.sep, "/")
+    return bool(REPORT_PATH.search(rel)) or rel.lower().endswith("/merged.md") or rel.lower() == "merged.md"
+
+
+def wiki_entry(root: Path, mtime: float, p: str) -> dict:
+    """One wiki page for the fleet: its path in the wiki, title (its # heading or front matter title), folder and time."""
+    title = Path(p).stem.replace("-", " ")
+    if title.lower() == "merged":
+        title = Path(p).parent.name.replace("-", " ")
+    try:
+        with open(p, encoding="utf-8", errors="replace") as fh:
+            head = fh.read(4000)
+        h1 = re.search(r"^# (.+)$", head, re.M)
+        fm = re.match(r"---\n(.*?)\n---", head, re.S)
+        tm = fm and re.search(r"^title:\s*[\"']?(.+?)[\"']?\s*$", fm.group(1), re.M)
+        if h1 or tm:
+            title = (h1 or tm).group(1).strip()
+    except OSError:
+        pass
+    rel = os.path.relpath(p, root)
+    return {"path": rel, "title": title[:120], "folder": os.path.dirname(rel),
+            "at": dt.datetime.fromtimestamp(mtime, dt.timezone.utc).isoformat(timespec="seconds")}
+
+
 def wiki_info(folder: str | None, vaults: list[str], space: str = "") -> dict | None:
     """The newest pages and reports the agent wrote in its wiki and its latest log entries."""
     root = wiki_dir(folder, space)
@@ -437,24 +467,18 @@ def wiki_info(folder: str | None, vaults: list[str], space: str = "") -> dict | 
                 pass
         if seen > 20000:
             break
-    recent = []
-    for mtime, p in sorted(pages + reports, reverse=True)[:8]:
-        title = Path(p).stem.replace("-", " ")
-        if title.lower() == "merged":
-            title = Path(p).parent.name.replace("-", " ")
-        try:
-            with open(p, encoding="utf-8", errors="replace") as fh:
-                head = fh.read(4000)
-            h1 = re.search(r"^# (.+)$", head, re.M)
-            fm = re.match(r"---\n(.*?)\n---", head, re.S)
-            tm = fm and re.search(r"^title:\s*[\"']?(.+?)[\"']?\s*$", fm.group(1), re.M)
-            if h1 or tm:
-                title = (h1 or tm).group(1).strip()
-        except OSError:
-            pass
+    newest = sorted(pages + reports, reverse=True)
+    recent = [wiki_entry(root, mtime, p) for mtime, p in newest[:8]]
+    # its newest reports on their own: a report must not drop off when later pages change (📊 in the hivey app)
+    # (stops at the 5th, and reuses the pages already read for recent)
+    known = {e["path"]: e for e in recent}
+    report_list = []
+    for mtime, p in newest:
         rel = os.path.relpath(p, root)
-        recent.append({"path": rel, "title": title[:120], "folder": os.path.dirname(rel),
-                       "at": dt.datetime.fromtimestamp(mtime, dt.timezone.utc).isoformat(timespec="seconds")})
+        if is_report_path(rel):
+            report_list.append(known.get(rel) or wiki_entry(root, mtime, p))
+            if len(report_list) == 5:
+                break
     log = []
     for lp in (root / "log.md", root / "wiki" / "log.md"):
         try:
@@ -468,7 +492,7 @@ def wiki_info(folder: str | None, vaults: list[str], space: str = "") -> dict | 
     real = os.path.realpath(root)
     vault = next((v for v in vaults if real == v or real.startswith(v + os.sep)), None)
     return {"dir": str(root), "short": short(str(root)), "vault": bool(vault), "pages": len(pages),
-            "recent": recent, "log": log}
+            "recent": recent, "reports": report_list, "log": log}
 
 
 # ---------------------------------------------------------------- what each one shows

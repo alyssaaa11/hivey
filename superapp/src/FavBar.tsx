@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { emitTo } from "@tauri-apps/api/event";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { api } from "./lib/api";
-import { favoriteCards, latestReport, REPORT_SEEN_KEY, reportIsNew, taskOf, tone, TONE_LABEL, type FavCard, type FavHow } from "./lib/favorites";
+import { favoriteCards, markOpened, REPORT_SEEN_KEY, REPORT_SEEN_V1_KEY, reportsOf, seenEntry, taskOf, tone, TONE_LABEL, unreadReports, type FavCard, type FavHow, type Report, type ReportsSeen } from "./lib/favorites";
 
 const TONE_RGB: Record<string, string> = { working: "74 222 128", needs: "250 204 21", done: "56 189 248", idle: "148 163 184", closed: "139 92 246" };
 
@@ -64,15 +64,17 @@ export function FavBarApp({ tasks = false }: { tasks?: boolean }) {
       window.removeEventListener("focus", load);
     };
   }, [load]);
-  // 📊 its newest report: bright until opened (kept per favorite)
-  const [seen, setSeen] = useState<Record<string, string>>(() => {
-    try { return JSON.parse(localStorage.getItem(REPORT_SEEN_KEY) || "{}") || {}; } catch { return {}; }
-  });
-  const openReport = (c: FavCard, path: string, at: string) => {
-    const next = { ...seen, [c.name]: at };
+  // 📊 its reports: bright while one is unread, opening the newest unread (kept per favorite and report)
+  const readJson = <T,>(key: string): T => {
+    try { return JSON.parse(localStorage.getItem(key) || "{}") || ({} as T); } catch { return {} as T; }
+  };
+  const [seen, setSeen] = useState<Record<string, ReportsSeen>>(() => readJson(REPORT_SEEN_KEY));
+  const [seenV1] = useState<Record<string, string>>(() => readJson(REPORT_SEEN_V1_KEY));
+  const openReport = (c: FavCard, reports: Report[], r: Report) => {
+    const next = { ...seen, [c.name]: markOpened(reports, seenEntry(seen, seenV1, c.name, reports), r) };
     setSeen(next);
     localStorage.setItem(REPORT_SEEN_KEY, JSON.stringify(next));
-    open(c, "details", path);
+    open(c, "details", r.path);
   };
   const open = (c: FavCard, how?: FavHow, report?: string) => {
     const msg: FavOpen = { name: c.name, agent: c.top, how, tasks, report };
@@ -92,8 +94,10 @@ export function FavBarApp({ tasks = false }: { tasks?: boolean }) {
         {cards?.map((c) => {
           const t = c.top ? tone(c.top) : "closed";
           const task = tasks && c.top ? taskOf(c.top) : null;
-          const rep = latestReport(c.top);
-          const fresh = rep ? reportIsNew(rep, seen[c.name]) : false;
+          const reports = reportsOf(c.top);
+          const unread = unreadReports(reports, seenEntry(seen, seenV1, c.name, reports));
+          const rep = unread[0] ?? reports[0] ?? null;
+          const fresh = unread.length > 0;
           // room on the status line for the buttons at the bottom right (★, ⓘ, 📊)
           const btns = 1 + (c.top ? 1 : 0) + (rep ? 1 : 0);
           return (
@@ -105,8 +109,9 @@ export function FavBarApp({ tasks = false }: { tasks?: boolean }) {
                 <span className="favcard-nm">{task ? task.title : c.name}{!task && c.sessions > 1 && <i> ×{c.sessions}</i>}</span>
                 <span className="favcard-st"><b />{task ? task.label : c.top ? (c.top.stopped ? "Stopped" : c.top.hibernated ? "Hibernated" : TONE_LABEL[t]) : "Not running"}</span>
               </span>
-              {rep && <button className={`favcard-rep${fresh ? " fresh" : ""}`} title={`${fresh ? "New report" : "Latest report"}: ${rep.title}${rep.at ? ` (${new Date(rep.at).toLocaleString()})` : ""}. Open it in the app`}
-                onClick={(e) => { e.stopPropagation(); openReport(c, rep.path, rep.at); }}>📊</button>}
+              {rep && <button className={`favcard-rep${fresh ? " fresh" : ""}`}
+                title={`${fresh ? (unread.length > 1 ? `${unread.length} new reports, newest first:\n${unread.map((r) => `• ${r.title}`).join("\n")}\nOpen` : `New report: ${rep.title}. Open`) : `Latest report: ${rep.title}. Open`}${rep.at ? ` (${new Date(rep.at).toLocaleString()})` : ""} it in the app`}
+                onClick={(e) => { e.stopPropagation(); openReport(c, reports, rep); }}>📊{unread.length > 1 && <span className="favcard-rep-n">{unread.length}</span>}</button>}
               {c.top && <button className="favcard-info" title="Its details: latest reports, wiki and log" onClick={(e) => { e.stopPropagation(); open(c, "details"); }}>ⓘ</button>}
               <button className="favcard-star" title="Remove from Favorites" onClick={(e) => { e.stopPropagation(); unstar(c.name); }}>★</button>
               <span className="favcard-acts" onClick={(e) => e.stopPropagation()}>

@@ -639,6 +639,7 @@ html.mine-color .msg.user .bubble, html.mine-color .app.themed .msg.user .bubble
 .favcard-rep.fresh { opacity: 1; filter: none; }
 .favcard-rep.fresh::after { content: ""; position: absolute; top: 0; right: 0; width: 6px; height: 6px; border-radius: 50%; background: #f472b6; box-shadow: 0 0 6px #f472b6; }
 .favcard-rep:hover { opacity: 1; filter: none; transform: scale(1.2); }
+.favcard-rep-n { position: absolute; bottom: -3px; right: -5px; min-width: 12px; height: 12px; padding: 0 2px; border-radius: 6px; background: #f472b6; color: #1a0b14; font-size: 9px; font-weight: 800; line-height: 12px; text-align: center; }
 .favcard-st { padding-right: var(--btns, 26px); min-width: 0; overflow: hidden; }
 .favcard-acts { position: absolute; top: 3px; right: 4px; display: none; gap: 2px; }
 .favcard:hover .favcard-acts { display: flex; }

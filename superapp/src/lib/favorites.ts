@@ -88,18 +88,68 @@ export function detailsAsk(a: FavAgent, report?: string): Record<string, unknown
 export const isReport = (path: string) => /(^|\/)(reports?|daily|briefs?|raw)\//i.test(path) || /(^|\/)merged\.md$/i.test(path);
 
 export interface Report { path: string; title: string; at: string }
-/** Its newest report, from the fleet's ⓘ Details list (wiki.recent), or null. */
-export function latestReport(a: FavAgent | null): Report | null {
-  let best: Report | null = null;
-  for (const r of a?.wiki?.recent ?? []) {
-    if (r && typeof r.path === "string" && isReport(r.path) && (!best || (r.at || "") > best.at)) best = { path: r.path, title: r.title || r.path, at: r.at || "" };
+/** Its reports, newest first: the fleet's own reports list (wiki.reports) and any report among its newest
+ *  pages (wiki.recent, from a fleet that has no reports list yet), once each. */
+export function reportsOf(a: FavAgent | null): Report[] {
+  const byPath = new Map<string, Report>();
+  for (const r of [...(a?.wiki?.reports ?? []), ...(a?.wiki?.recent ?? [])]) {
+    if (!r || typeof r.path !== "string" || !isReport(r.path) || byPath.has(r.path)) continue;
+    byPath.set(r.path, { path: r.path, title: r.title || r.path, at: r.at || "" });
   }
-  return best;
+  return [...byPath.values()].sort((x, y) => (y.at > x.at ? 1 : y.at < x.at ? -1 : 0));
+}
+/** Its newest report, or null. */
+export const latestReport = (a: FavAgent | null): Report | null => reportsOf(a)[0] ?? null;
+
+/** 📊 on a favorite: which of its reports you opened (favorite name → this). One report changing doesn't
+ *  hide another: an agent that writes a report and then links it from its daily report changes both. */
+export const REPORT_SEEN_KEY = "superapp.favs.reportSeen.v2";
+/** The first version kept only the time of the one report opened last (favorite name → time). */
+export const REPORT_SEEN_V1_KEY = "superapp.favs.reportSeen.v1";
+export interface ReportsSeen {
+  /** reports changed at or before this count as read */
+  since: string;
+  /** each report opened since then: its path → its time when opened (it is unread again if it changes) */
+  opened: Record<string, string>;
 }
 
-/** 📊 on a favorite: bright until you open that report (you opened: favorite name → the report's time) */
-export const REPORT_SEEN_KEY = "superapp.favs.reportSeen.v1";
-export const reportIsNew = (r: Report, seenAt: string | undefined) => !seenAt || r.at > seenAt;
+/** An hour before a report's time: reports written together (a report, then the daily report linking it)
+ *  land within minutes of each other, and none of them should hide the others. */
+const hourBefore = (at: string) => {
+  const t = Date.parse(at);
+  return Number.isFinite(t) ? new Date(t - 3600_000).toISOString().replace(".000Z", "+00:00") : "";
+};
+
+/** A first-version entry (the time of the report it opened): that report is read, reports from the hour
+ *  before it are not (they may never have been shown: the button only offered the newest), older ones are. */
+export function fromV1(at: string, reports: Report[]): ReportsSeen {
+  return { since: hourBefore(at), opened: Object.fromEntries(reports.filter((r) => r.at === at).map((r) => [r.path, r.at])) };
+}
+
+/** A favorite never opened: its newest report and those from the hour before it count as new. */
+const firstSeen = (reports: Report[]): ReportsSeen => ({ since: reports[0] ? hourBefore(reports[0].at) : "", opened: {} });
+
+/** The ones you have not opened, newest first. */
+export function unreadReports(reports: Report[], seen: ReportsSeen | undefined): Report[] {
+  const s = seen ?? firstSeen(reports);
+  return reports.filter((r) => r.at > s.since && !(s.opened[r.path] && s.opened[r.path] >= r.at));
+}
+
+/** After opening r: it is read; once none is left unread the entry shrinks to a single time. */
+export function markOpened(reports: Report[], seen: ReportsSeen | undefined, r: Report): ReportsSeen {
+  const s = seen ?? firstSeen(reports);
+  const next = { since: s.since, opened: { ...s.opened, [r.path]: r.at } };
+  if (unreadReports(reports, next).length) return next;
+  const newest = reports.reduce((m, x) => (x.at > m ? x.at : m), s.since);
+  return { since: newest, opened: {} };
+}
+
+/** A favorite's entry: the one stored, else one made from the first version's time, else none. */
+export function seenEntry(v2: Record<string, ReportsSeen>, v1: Record<string, string>, name: string, reports: Report[]): ReportsSeen | undefined {
+  const e = v2[name];
+  if (e && typeof e.since === "string" && e.opened && typeof e.opened === "object") return e;
+  return typeof v1[name] === "string" ? fromV1(v1[name], reports) : undefined;
+}
 
 // ---------- the 📋 Tasks bar: each favorite's current task (fleet.js taskTitle / taskLabel) ----------
 

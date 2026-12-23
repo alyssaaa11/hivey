@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatAsk, detailsAsk, favoriteCards, isReport, latestReport, reportIsNew, taskOf, tone } from "./favorites";
+import { chatAsk, detailsAsk, favoriteCards, fromV1, isReport, latestReport, markOpened, reportsOf, seenEntry, taskOf, tone, unreadReports } from "./favorites";
 import type { FavAgent } from "./api";
 
 const a = (o: Partial<FavAgent>): FavAgent => ({ id: o.name ?? "x", name: "x", ...o });
@@ -97,10 +97,38 @@ describe("ⓘ details and 📊 reports", () => {
     expect(latestReport(null)).toBeNull();
   });
 
-  it("keeps a report bright until it is opened", () => {
-    const r = { path: "reports/a.md", title: "a", at: "2026-12-20T07:00:00+00:00" };
-    expect(reportIsNew(r, undefined)).toBe(true);
-    expect(reportIsNew(r, "2026-12-20T07:00:00+00:00")).toBe(false);
-    expect(reportIsNew(r, "2026-12-19T07:00:00+00:00")).toBe(true);
+  it("reads the fleet's own reports list and its newest pages, once each", () => {
+    const ag = a({ wiki: {
+      recent: [{ path: "wiki/ideas/x.md", title: "x", at: "2026-12-20T13:35:57+00:00" }, { path: "wiki/reports/b.md", title: "b", at: "2026-12-20T13:00:00+00:00" }],
+      reports: [{ path: "wiki/reports/b.md", title: "b", at: "2026-12-20T13:00:00+00:00" }, { path: "wiki/reports/a.md", title: "a", at: "2026-12-19T05:00:00+00:00" }],
+    } });
+    expect(reportsOf(ag).map((r) => r.path)).toEqual(["wiki/reports/b.md", "wiki/reports/a.md"]);
+  });
+
+  // ceo on 2026-12-20: Codex wrote the newsletter report, then linked it from the daily report 13 s later.
+  // 📊 opened the daily one and the first version then took the newsletter report as read.
+  const daily = { path: "wiki/reports/2026-12-20.md", title: "Daily CEO report", at: "2026-12-20T13:35:54+00:00" };
+  const news = { path: "wiki/reports/2026-12-20-2027-ai-agent-newsletters.md", title: "2027 forecasts", at: "2026-12-20T13:35:41+00:00" };
+  const old = { path: "wiki/reports/2026-12-19.md", title: "Daily 19", at: "2026-12-19T05:15:25+00:00" };
+  const ceo = [daily, news, old];
+
+  it("keeps a report unread when another one changed after it", () => {
+    expect(unreadReports(ceo, undefined)).toEqual([daily, news]);  // never opened: the newest and its hour are new
+    const s1 = markOpened(ceo, undefined, daily);
+    expect(unreadReports(ceo, s1)).toEqual([news]);
+    const s2 = markOpened(ceo, s1, news);
+    expect(unreadReports(ceo, s2)).toEqual([]);
+    expect(s2).toEqual({ since: daily.at, opened: {} });  // all read: back to one time
+    expect(unreadReports(ceo, s2)).toEqual([]);
+    const edited = { ...news, at: "2026-12-20T15:00:00+00:00" };  // a report that changes is new again
+    expect(unreadReports([edited, daily, old], s2)).toEqual([edited]);
+  });
+
+  it("carries the first version over without hiding the report it skipped", () => {
+    const s = fromV1(daily.at, ceo);
+    expect(unreadReports(ceo, s)).toEqual([news]);
+    expect(seenEntry({}, { ceo: daily.at }, "ceo", ceo)).toEqual(s);
+    expect(seenEntry({ ceo: { since: daily.at, opened: {} } }, { ceo: daily.at }, "ceo", ceo)).toEqual({ since: daily.at, opened: {} });
+    expect(seenEntry({}, {}, "ceo", ceo)).toBeUndefined();
   });
 });

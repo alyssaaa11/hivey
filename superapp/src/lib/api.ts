@@ -40,7 +40,11 @@ export interface FavAgent {
   task?: string | null;
   job?: string | null;
   /** hivey: its wiki's newest pages and reports (the fleet's ⓘ Details list) */
-  wiki?: { recent?: { path: string; title: string; at: string; folder?: string }[] } | null;
+  wiki?: {
+    recent?: { path: string; title: string; at: string; folder?: string }[];
+    /** hivey: its newest reports on their own (newer fleets): they don't drop off when other pages change */
+    reports?: { path: string; title: string; at: string; folder?: string }[];
+  } | null;
 }
 
 export interface Swarm {
