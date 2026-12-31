@@ -208,8 +208,9 @@ hivey agent-map schedule install [--at 06:30] [--model sonnet]   # | remove | st
 
 When linking a wiki page or report in local Hivey chat, run `hivey agent-map wiki-link "<path to the actual wiki .md file>"` after saving it. Use the returned URL unchanged in a descriptive Markdown link. Generate it on this Mac each time. A file link opens the editor and `hivey://report` may be unavailable. If the command fails, give the Hivey navigation path (agent → Details → Wiki → page) and say that the direct link is unavailable. Keep relative links or [[wikilinks]] inside the wiki. Never send local reader URLs to external recipients.
 
-The command resolves the file through vault symlinks, looks up the current desk and local
-server port, and checks the Wiki reader can read the page. It prints only the URL on success.
+The command resolves the file through vault symlinks, looks up the current desk and checks
+that the Wiki reader can read the page. It reuses the running reader or starts it locally
+on demand after an idle shutdown. It prints only the URL on success.
 The link follows the same vault across desk changes while the local server address stays the same.
 For example, from an agent folder run `hivey agent-map wiki-link "./example-wiki/wiki/reports/weekly.md"`.
 

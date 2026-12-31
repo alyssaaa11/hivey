@@ -1117,9 +1117,6 @@ def wiki_link(page: Path) -> str:
     target = page.expanduser().resolve(strict=True)
     if target.suffix != ".md" or not target.is_file():
         raise ValueError("expected an existing Markdown wiki page")
-    port = serve.running(current_only=False)
-    if not port:
-        raise ValueError("Hivey's local reader is offline")
     desks = json.loads(serve.FLEET_JSON.read_text())["agents"]
     matches = []
     for desk in desks:
@@ -1137,6 +1134,10 @@ def wiki_link(page: Path) -> str:
     ok, result = serve.read_wiki_page(desk, rel)
     if not ok or result["path"] != rel:
         raise ValueError("the Hivey reader could not resolve the exact page")
+    # Keep open pages on the existing reader, even if its port or version differs.
+    port = serve.running(current_only=False) or serve.ensure()
+    if not port:
+        raise ValueError(f"could not start Hivey's local reader. Check {serve.STATE / 'server.log'}")
     params = urlencode({"details": desk["id"], "wiki": rel, "wikiRoot": desk["wiki"]["short"]}, quote_via=quote)
     return f"http://127.0.0.1:{port}/fleet/?{params}"
 

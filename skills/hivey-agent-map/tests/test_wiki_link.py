@@ -35,10 +35,14 @@ class WikiLinkTest(unittest.TestCase):
         for mock in (patch.object(serve, "FLEET_JSON", fleet), patch.object(serve, "running", return_value=45678)):
             mock.start()
             self.addCleanup(mock.stop)
+        startup = patch.object(serve, "ensure", return_value=49123)
+        self.ensure = startup.start()
+        self.addCleanup(startup.stop)
 
     def test_primary_desk_via_hub_and_alias(self):
         link = agent_map.wiki_link(self.page)
         self.assertEqual(link, agent_map.wiki_link(self.hub.parent / "alias-wiki" / self.page.name))
+        self.ensure.assert_not_called()
         url = urlsplit(link)
         self.assertEqual((url.scheme, url.netloc, url.path), ("http", "127.0.0.1:45678", "/fleet/"))
         self.assertEqual(parse_qs(url.query), {"details": ["team/w1:p3"], "wiki": [self.page.name],
@@ -51,11 +55,22 @@ class WikiLinkTest(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises((ValueError, FileNotFoundError)):
                 agent_map.wiki_link(path)
 
-    def test_offline_or_unreadable(self):
-        with patch.object(serve, "running", return_value=None), self.assertRaises(ValueError):
+    def test_offline_starts_reader_and_uses_actual_port(self):
+        with patch.object(serve, "running", return_value=None):
+            link = agent_map.wiki_link(self.page)
+        self.ensure.assert_called_once_with()
+        self.assertEqual(urlsplit(link).netloc, "127.0.0.1:49123")
+
+    def test_failed_start_reports_error(self):
+        self.ensure.return_value = None
+        with patch.object(serve, "running", return_value=None), self.assertRaisesRegex(ValueError, "could not start"):
             agent_map.wiki_link(self.page)
-        with patch.object(serve, "read_wiki_page", return_value=(False, "missing")), self.assertRaises(ValueError):
-            agent_map.wiki_link(self.page)
+
+    def test_unreadable_page_does_not_start_reader(self):
+        with patch.object(serve, "running", return_value=None), patch.object(serve, "read_wiki_page", return_value=(False, "missing")):
+            with self.assertRaisesRegex(ValueError, "could not resolve"):
+                agent_map.wiki_link(self.page)
+        self.ensure.assert_not_called()
 
 
 if __name__ == "__main__":
